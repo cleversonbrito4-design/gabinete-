@@ -683,7 +683,7 @@ function openDrawer(mod, id, preset = {}) {
   const M = MODS[mod]; const rec = id ? data[mod].find(r => r.id === id) : null;
   if (id && !rec) return;
   if (geoMini) { geoMini.remover(); geoMini = null; }
-  drawer.open = true; drawer.mod = mod; drawer.id = id; drawer.parecidoOk = false;
+  drawer.open = true; drawer.mod = mod; drawer.id = id; drawer.parecidoOk = false; drawer.pendentes = [];
   drawer.geo = rec && rec.lat != null && rec.lng != null ? [+rec.lat, +rec.lng] : (preset.lat != null ? [preset.lat, preset.lng] : null);
   const defaults = { status: M.statuses[0][0], ...(mod === 'agenda' ? { data: todayStr() } : {}), ...(mod === 'emendas' ? { exercicio: new Date().getFullYear() } : {}), ...(mod === 'proposituras' ? { ano: new Date().getFullYear() } : {}), ...(M.fields.some(f => f.k === 'responsavel') ? { responsavel: myName() } : {}), ...(mod === 'recepcao' ? { hora_chegada: pad(new Date().getHours()) + ':' + pad(new Date().getMinutes()) } : {}) };
   const r = rec || { ...defaults, ...preset };
@@ -810,7 +810,12 @@ async function saveDrawer() {
   try {
     let row = await store.saveRow(mod, id, rec);
     upsertLocal(mod, row);
+    const pend = !old ? (drawer.pendentes || []) : [];
     closeDrawer();
+    if (pend.length) {
+      toast('Enviando ' + (pend.length === 1 ? 'o anexo' : pend.length + ' anexos') + '… não feche a página.');
+      anexarArquivos(mod, row.id, pend).catch(err => toast('O registro foi salvo, mas o anexo não foi enviado: ' + errMsg(err) + '. Abra o registro e anexe de novo.'));
+    }
     if (!old && mod === 'demandas' && row.protocolo) mostrarProtocolo(row); else toast(old ? 'Alterações salvas' : 'Registro criado');
     if (!old && mod === 'demandas') cadastrarQuemPediu([row]).catch(() => {});
     // ofício atendido: a demanda de origem é concluída junto e o aviso ao cidadão sai com o texto da demanda
@@ -1462,7 +1467,7 @@ function notificarNoComputador() {
 /* ---------- anexos ---------- */
 const tamanho = n => n > 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 function anexosHtml(rec) {
-  if (!rec) return '<span class="eyebrow">Anexos</span><div class="m">Salve o registro primeiro para anexar fotos, PDFs e documentos.</div>';
+  if (!rec) return anexosPendentesHtml();
   const a = rec.anexos || [];
   const midias = a.map((x, i) => [x, i]).filter(([x]) => tipoMidia(x));
   return `<span class="eyebrow">Anexos${midias.length ? ' · ' + midias.length + ' foto(s)/vídeo(s)' : ''}</span>
@@ -1474,6 +1479,19 @@ function anexosHtml(rec) {
     </div>
     <div class="m" style="font-size:11.5px;margin-top:4px">Até 50 MB por arquivo (cerca de 1 minuto de vídeo do celular). Fotos grandes são reduzidas automaticamente.</div>`;
 }
+/** Antes de salvar: escolhe os arquivos agora e eles são enviados logo depois do Salvar. */
+function anexosPendentesHtml() {
+  const p = drawer.pendentes || [];
+  return `<span class="eyebrow">Anexos${p.length ? ' · ' + p.length + ' arquivo(s) escolhido(s)' : ''}</span>
+    ${p.length ? `<ul class="anx-list">${p.map((f, i) => `<li><span>${tipoMidia({ nome: f.name, tipo: f.type }) === 'video' ? '🎬' : tipoMidia({ nome: f.name, tipo: f.type }) ? '🖼️' : '📎'} ${esc(f.name)}</span><span class="m">${tamanho(f.size)}</span><button class="btn mini ghost" type="button" data-anx-pend-del="${i}">Remover</button></li>`).join('')}</ul>` : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <label class="btn mini" style="cursor:pointer">📷 Tirar foto<input type="file" accept="image/*" capture="environment" data-anx-pend hidden></label>
+      <label class="btn mini" style="cursor:pointer">🖼️ Foto ou vídeo<input type="file" multiple accept="image/*,video/*" data-anx-pend hidden></label>
+      <label class="btn mini" style="cursor:pointer">📎 PDF ou documento<input type="file" multiple data-anx-pend hidden></label>
+    </div>
+    <div class="m" style="font-size:11.5px;margin-top:4px">${p.length ? 'Os arquivos serão enviados assim que você tocar em <b>Salvar</b>.' : 'Pode escolher agora: os arquivos são enviados junto quando você salvar.'} Até 50 MB por arquivo.</div>`;
+}
+function renderPendentes() { const box = $('#anx'); if (box && !drawer.id) box.innerHTML = anexosPendentesHtml(); }
 const tipoMidia = x => { const n = String(x.nome || x.path || '').toLowerCase(); const t = String(x.tipo || ''); if (t.startsWith('image/') || /\.(jpe?g|png|gif|webp|bmp|heic|heif)$/.test(n)) return /\.(heic|heif)$/.test(n) ? 'foto-heic' : 'foto'; if (t.startsWith('video/') || /\.(mp4|mov|m4v|webm|3gp|avi|mkv)$/.test(n)) return 'video'; return ''; };
 /** Preenche miniaturas de fotos e vídeos com links temporários. */
 let linksCache = {};
@@ -2650,6 +2668,7 @@ document.addEventListener('click', e => {
   if (e.target.closest('#av-notif')) { Notification.requestPermission().then(p => { toast(p === 'granted' ? 'Pronto: os avisos aparecem quando você abrir o sistema' : 'O navegador não liberou os avisos'); if (p === 'granted') { try { localStorage.removeItem('gabinete-aviso-dia'); } catch { /* ok */ } notificarNoComputador(); } abrirAvisos(); }); return; }
   const ab = e.target.closest('[data-anx-abrir]'); if (ab) { const r = data[drawer.mod].find(x => x.id === drawer.id); const x = r?.anexos?.[+ab.dataset.anxAbrir]; if (x) { const w = window.open('', '_blank'); store.linkAnexo(x.path).then(u => { if (w) w.location = u; else location.href = u; }).catch(err => { if (w) w.close(); toast(errMsg(err)); }); } return; }
   const av = e.target.closest('[data-anx-ver]'); if (av) { verMidia(+av.dataset.anxVer); return; }
+  const apd = e.target.closest('[data-anx-pend-del]'); if (apd) { drawer.pendentes.splice(+apd.dataset.anxPendDel, 1); renderPendentes(); return; }
   const ad = e.target.closest('[data-anx-del]'); if (ad) { if (ad.dataset.ok) removerAnexo(drawer.mod, drawer.id, +ad.dataset.anxDel).catch(err => toast(errMsg(err))); else { ad.dataset.ok = '1'; ad.textContent = 'Confirmar'; ad.classList.add('danger'); } return; }
   if (e.target.closest('#rel-print')) { window.print(); return; }
   const bk = e.target.closest('[data-backup]'); if (bk) { baixarBackup(bk); return; }
@@ -2692,6 +2711,7 @@ document.addEventListener('change', async e => {
   if (e.target.id === 'gf-de' || e.target.id === 'gf-ate') { state.graf[e.target.id === 'gf-de' ? 'de' : 'ate'] = e.target.value; render(); return; }
   const el = e.target;
   if (el.dataset && 'anxResposta' in el.dataset) { const files = [...el.files]; el.value = ''; if (files.length) anexarArquivos(drawer.mod, drawer.id, files, true).catch(err => toast('Não foi possível anexar: ' + errMsg(err))); return; }
+  if (el.dataset && 'anxPend' in el.dataset) { const files = [...el.files]; el.value = ''; drawer.pendentes = (drawer.pendentes || []).concat(files.filter(f => { if (f.size > 50 * 1048576 && !/^image\//.test(f.type)) { toast(f.name + ' passa de 50 MB.'); return false; } return true; })); renderPendentes(); return; }
   if (el.dataset && 'anxAdd' in el.dataset) { const files = [...el.files]; el.value = ''; if (files.length) anexarArquivos(drawer.mod, drawer.id, files).catch(err => toast('Não foi possível anexar: ' + errMsg(err))); return; }
   if (el.dataset && el.dataset.rel) { state.rel[el.dataset.rel] = el.value; if (el.dataset.rel === 'mod') Object.assign(state.rel, { municipio: '', bairro: '', status: '' }); render(); return; }
   if (el.dataset && el.dataset.rem) { state.rem[el.dataset.rem] = el.value; render(); return; }
