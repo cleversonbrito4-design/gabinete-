@@ -678,3 +678,47 @@ body.mapa-cheio{overflow:hidden}
 .dia-hora{font-family:var(--mono);font-weight:700;font-size:13.5px}
 @media (max-width:560px){.dia-item{grid-template-columns:74px minmax(0,1fr)}.dia-item .pill{display:none}.dia-hora{font-size:12.5px}}
 @media print{.dia-item{break-inside:avoid;padding:8px 0}.dia-lista{border:0}}
+
+/* formulário do cidadão: escolha do tipo (pedido, emenda, denúncia, outra cidade) */
+.fp-tipos{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.fp-tipo{display:flex;align-items:center;justify-content:center;gap:8px;min-height:54px;padding:8px 12px;border-radius:18px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#dbe6f0;font:inherit;font-size:15px;font-weight:600;cursor:pointer;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);transition:background .15s,border-color .15s}
+.fp-tipo span{font-size:20px;line-height:1}
+.fp-tipo:hover{background:rgba(255,255,255,.1)}
+.fp-tipo[aria-checked="true"]{background:#fff;border-color:#fff;color:#07111c}
+.fp-tipo:focus-visible{outline:none;box-shadow:0 0 0 4px rgba(75,163,227,.35)}
+.fp-anon{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:18px;background:rgba(255,210,0,.08);border:1px solid rgba(255,210,0,.28);color:#fff;font-size:15px;line-height:1.4;cursor:pointer}
+.fp-anon input{width:22px;height:22px;margin-top:2px;flex:none;accent-color:#ffd200}
+@media (min-width:560px){.fp-tipos{grid-template-columns:repeat(4,1fr)}.fp-tipo{flex-direction:column;gap:4px;font-size:13.5px;min-height:70px}}
+/* relatório do mês */
+.mensal-head{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.mensal-logo img{height:46px;width:auto;display:block}
+.mensal-logo .lg-escuro{display:none}
+:root[data-theme="dark"] .mensal-logo .lg-escuro{display:block}
+:root[data-theme="dark"] .mensal-logo .lg-claro{display:none}
+.mensal .rel-grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+@media print{
+  :root[data-theme="dark"] .mensal-logo .lg-claro{display:block}
+  :root[data-theme="dark"] .mensal-logo .lg-escuro{display:none}
+  .mensal .rel-grid{grid-template-columns:1fr 1fr}
+  .mensal .gb-l{font-size:10pt;color:#000}
+  .mensal .kpis{grid-template-columns:repeat(4,1fr)!important}
+  .mensal .kpi .big{color:#000!important}
+}
+/* convite para instalar o app */
+.instalar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.instalar img{width:40px;height:40px;border-radius:10px}
+.instalar .tx{flex:1 1 220px;min-width:0}
+/* impressão / PDF sempre no tema claro, mesmo com a tela no escuro */
+@media print{
+  :root[data-theme="dark"]{
+    --bg:#ffffff; --surface:#ffffff; --surface-2:#f1f5f9; --line:#cfd8e3;
+    --fg:#0b1a2a; --muted:#4a5b6c; --accent:#1f6fae; --accent-fg:#ffffff; --accent-soft:#dcebf7;
+    --verde:#5f9a2c; --azul:#1a5f96; --marca-azul:#257ebf; --marca-verde:#72a83b;
+    --novo:#1f6fae; --novo-bg:#dcebf7; --and:#9a5b00; --and-bg:#fdf0dc; --ok:#1e7a3c; --ok-bg:#e3f4e8; --neg:#5c6670; --neg-bg:#eef0f2; --late:#b42318; --late-bg:#fde8e6;
+    --glass:#ffffff; --glass-line:#cfd8e3; --glass-hi:#ffffff; --campo:#ffffff; --campo-line:#cfdbe7;
+    --shadow:none; color-scheme:light;
+  }
+  body::after{display:none}
+}
+.mensal .gb-l{grid-template-columns:minmax(110px,50%) minmax(0,1fr) auto}
+.mensal .gb-k{white-space:normal;overflow:visible;line-height:1.25}

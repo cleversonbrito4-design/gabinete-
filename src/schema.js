@@ -1,40 +1,15 @@
+import { ORGAOS } from './cliente.js';
 // Definição dos módulos do sistema. Este arquivo gera as telas, os formulários
 // e também o SQL do banco (scripts/gen-sql.mjs). Para incluir um campo novo:
 // adicione aqui, rode `npm run sql` e aplique a alteração no Supabase.
 
-// Secretarias e órgãos da Prefeitura de Cascavel (campo Órgão destinatário das demandas; vai para o ofício).
+// Secretarias e órgãos da Prefeitura do cliente (campo Órgão destinatário das demandas; vai para o ofício).
+// A lista fica em clientes/<nome>/cliente.json ("orgaos").
 // Demandas antigas com outra área continuam mostrando o valor que tinham.
-export const AREAS_DEMANDA = [
-        'Secretaria Municipal da Casa Civil',
-        'Secretaria Municipal de Agricultura',
-        'Secretaria Municipal de Assistência Social',
-        'Secretaria Municipal de Comunicação Social',
-        'Secretaria Municipal de Cultura',
-        'Secretaria Municipal de Desenvolvimento Econômico',
-        'Secretaria Municipal de Educação',
-        'Secretaria Municipal de Esporte e Lazer',
-        'Secretaria Municipal de Finanças',
-        'Secretaria Municipal de Meio-Ambiente',
-        'Secretaria Municipal de Planejamento e Gestão',
-        'Secretaria Municipal de Saúde',
-        'Secretaria Municipal de Segurança Pública e Proteção à Comunidade',
-        'Secretaria Municipal de Obras Públicas',
-        'Secretaria Municipal de Políticas Sobre Drogas',
-        'Secretaria Municipal da Mulher e Cidadania',
-        'Procuradoria Geral do Município',
-        'Controladoria-Geral do Município',
-        'Território Cidadão',
-        'PROCON',
-        'COMPDEC',
-        'Agência de Inteligência e Fomento - AIF',
-        'Companhia Municipal de Habitação de Cascavel - COHAVEL',
-        'Fundação Municipal de Esporte e Cultura - FMEC',
-        'Fundação para o Desenvolvimento Científico e Tecnológico - FUNDETEC',
-        'Instituto de Planejamento de Cascavel - IPC',
-        'Instituto de Previdência dos Servidores Públicos de Cascavel - IPMC',
-        'Autarquia Municipal de Mobilidade, Trânsito e Cidadania - TRANSITAR',
-        'Administração dos Cemitérios e Serviços Funerários de Cascavel - ACESC',
-      ];
+export const AREAS_DEMANDA = ORGAOS;
+
+// Tipos de pedido que chegam em Demandas (o formulário do cidadão também usa).
+export const CATEGORIAS_DEMANDA = ['Pedido', 'Emenda', 'Denúncia'];
 
 export const UFS = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
 
@@ -44,6 +19,7 @@ export const MODS = {
     hint: 'Atendimentos: pedidos da população e de lideranças que chegam ao gabinete.',
     statuses: [['Nova','novo'],['Em andamento','and'],['Encaminhada','and'],['Concluída','ok'],['Arquivada','neg']],
     fields: [
+      { k:'categoria', l:'Tipo de pedido', type:'select', opts:CATEGORIAS_DEMANDA },
       { k:'tipo_doc', l:'O que vai ser feito (tipo de documento)', type:'select', opts:['Ofício','Indicação','Requerimento','Liderança de Governo','E-mail','Contato direto'] },
       { k:'assunto', l:'Assunto', req:1, wide:1 },
       { k:'solicitante', l:'Solicitante', req:1, people:1 },
@@ -60,7 +36,7 @@ export const MODS = {
       { k:'publico', l:'Mostrar na prestação de contas pública (sem nome nem telefone do cidadão)', type:'bool', wide:1 },
     ],
     title: r => r.assunto,
-    meta: r => [r.protocolo && ('Prot. ' + r.protocolo), r.solicitante, r.municipio && (r.municipio + (r.bairro ? ' · ' + r.bairro : '')), r.area].filter(Boolean).join(' · '),
+    meta: r => [r.categoria && r.categoria !== 'Pedido' && r.categoria.toUpperCase(), r.protocolo && ('Prot. ' + r.protocolo), r.solicitante, r.municipio && (r.municipio + (r.bairro ? ' · ' + r.bairro : '')), r.area].filter(Boolean).join(' · '),
     deadline: 'prazo', phone: 'telefone',
     extraCols: [['lat','double precision'],['lng','double precision'],['avaliacao_token','uuid default gen_random_uuid()'],['nota','integer'],['nota_comentario','text'],['nota_em','timestamptz']], geo: 1,
   },
@@ -151,10 +127,12 @@ export const MODS = {
       { k:'local', l:'Local' },
       { k:'municipio', l:'Município', list:1 },
       { k:'contato', l:'Contato / quem convidou', people:1 },
+      { k:'telefone', l:'Telefone do contato (WhatsApp)', type:'tel' },
       { k:'acompanha', l:'Assessor que acompanha', team:1 },
       { k:'pauta', l:'Pauta / observações', type:'textarea', wide:1 },
     ],
     extraCols: [['google_event_id','text']],
+    phone: 'telefone',
     title: r => r.titulo,
     meta: r => [r.tipo, r.local, r.municipio].filter(Boolean).join(' · '),
   },

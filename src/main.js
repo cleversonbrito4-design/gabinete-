@@ -8,18 +8,21 @@ import * as imp from './importar.js';
 import * as mapaLib from './mapa.js';
 import * as ags from './agendas.js';
 import * as pushAv from './avisos.js';
+import * as cli from './cliente.js';
 
-/* Dados do gabinete: editáveis em "Minha conta"; os do .env são só o ponto de partida. */
+/* Dados do gabinete: editáveis em "Minha conta"; os de clientes/<nome>/cliente.json (ou do .env) são só o ponto de partida. */
 const env = import.meta.env;
+// com cliente.json, o .env é ignorado (para não misturar dados de outro gabinete)
+const ini = (k, e) => (Object.keys(cli.GAB).length ? cli.GAB[k] : e ? env[e] : '') || '';
 const CFG_CAMPOS = [
-  ['gabinete', 'Nome do gabinete', env.VITE_NOME_GABINETE || 'Gestão do Gabinete'],
-  ['deputado_nome', 'Nome do parlamentar (como assina)', env.VITE_DEPUTADO_NOME || ''],
-  ['deputado_cargo', 'Cargo', env.VITE_DEPUTADO_CARGO || 'Deputado Estadual'],
-  ['casa_legislativa', 'Casa legislativa', env.VITE_CASA || 'Assembleia Legislativa do Estado'],
-  ['cidade_gabinete', 'Cidade do gabinete (para a data dos documentos)', env.VITE_CIDADE || ''],
-  ['endereco_gabinete', 'Endereço, telefone e e-mail do gabinete (rodapé)', env.VITE_ENDERECO_GABINETE || ''],
-  ['ultimo_oficio', 'Último nº de ofício já emitido fora do sistema (ex.: 163)', env.VITE_ULTIMO_OFICIO || ''],
-  ['ultima_lideranca', 'Último nº de "Liderança de Governo" (ficha de demandas) já feito fora do sistema (ex.: 330)', '330'],
+  ['gabinete', 'Nome do gabinete', ini('nome', 'VITE_NOME_GABINETE') || 'Gestão do Gabinete'],
+  ['deputado_nome', 'Nome do parlamentar (como assina)', ini('parlamentar', 'VITE_DEPUTADO_NOME')],
+  ['deputado_cargo', 'Cargo', ini('cargo', 'VITE_DEPUTADO_CARGO') || 'Deputado Estadual'],
+  ['casa_legislativa', 'Casa legislativa', ini('casa', 'VITE_CASA') || 'Assembleia Legislativa do Estado'],
+  ['cidade_gabinete', 'Cidade do gabinete (para a data dos documentos)', ini('cidade', 'VITE_CIDADE') || cli.CIDADE],
+  ['endereco_gabinete', 'Endereço, telefone e e-mail do gabinete (rodapé)', ini('endereco', 'VITE_ENDERECO_GABINETE')],
+  ['ultimo_oficio', 'Último nº de ofício já emitido fora do sistema (ex.: 163)', ini('ultimo_oficio', 'VITE_ULTIMO_OFICIO')],
+  ['ultima_lideranca', 'Último nº de "Liderança de Governo" (ficha de demandas) já feito fora do sistema (ex.: 330)', ini('ultima_lideranca')],
 ];
 const cfg = Object.fromEntries(CFG_CAMPOS.map(([k, , v]) => [k, v]));
 const NOME_GAB = () => cfg.gabinete || 'Gestão do Gabinete';
@@ -57,12 +60,12 @@ function diasParada(r) {
   return d >= DIAS_PARADA ? d : 0;
 }
 const isLate = (mod, r) => { const f = MODS[mod].deadline; return f && r[f] && isOpen(mod, r) && r[f] < todayStr(); };
-function toastAcao(msg, href, label) {
+function toastAcao(msg, href, label, attrs = '', tempo = 15000) {
   document.querySelectorAll('.toast.acao').forEach(t => t.remove());
   const t = document.createElement('div'); t.className = 'toast acao';
-  t.innerHTML = `<span>${esc(msg)}</span><a class="btn wa mini" href="${esc(href)}" target="_blank" rel="noopener">${esc(label)}</a><button class="btn mini ghost" type="button" aria-label="Fechar">✕</button>`;
+  t.innerHTML = `<span>${esc(msg)}</span><a class="btn wa mini" href="${esc(href)}" target="_blank" rel="noopener" ${attrs}>${esc(label)}</a><button class="btn mini ghost" type="button" aria-label="Fechar">✕</button>`;
   t.querySelector('button').addEventListener('click', () => t.remove()); t.querySelector('a').addEventListener('click', () => setTimeout(() => t.remove(), 300));
-  document.body.appendChild(t); setTimeout(() => t.remove(), 15000);
+  document.body.appendChild(t); setTimeout(() => t.remove(), tempo);
 }
 function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 const errMsg = e => (e && (e.message || e.error_description)) || 'Erro desconhecido';
@@ -84,6 +87,7 @@ const MSG_PADRAO = {
   concluida: ['Pedido concluído', 'Olá, {nome}! Aqui é do gabinete do {vereador}. Seu pedido "{assunto}" foi concluído! Ficamos felizes em ajudar. Pode nos dar uma nota de 1 a 5? Leva 10 segundos: {link_avaliacao}'],
   negado: ['Pedido não atendido', 'Olá, {nome}! Aqui é do gabinete do {vereador}. Sobre o seu pedido "{assunto}": infelizmente a situação é "{situacao}". Se precisar de algo mais, estamos à disposição.'],
   aniversario: ['Aniversário', 'Olá, {nome}! O {vereador} e toda a equipe do gabinete desejam a você um feliz aniversário, com muita saúde e alegria!'],
+  compromisso: ['Compromisso da agenda (para o contato)', 'Olá, {nome}! Aqui é do gabinete do {vereador}. Confirmando o compromisso: {evento}, no dia {data}{hora}{local}. Qualquer dúvida, é só responder esta mensagem.'],
   convite: ['Convite para evento', 'Olá, {nome}! O {vereador} convida você para {evento}, no dia {data}{hora}{local}. Contamos com sua presença!'],
 };
 let msgs = {}; // textos salvos pela equipe
@@ -134,6 +138,7 @@ const preencher = (t, v) => String(t || '').replace(/\{(\w+)\}/g, (m, k) => k in
 function waTexto(mod, r) {
   if (mod === 'pessoas' || mod === 'recepcao') return msg('contato', { nome: primeiroNome(r.nome) });
   if (mod === 'demandas' || mod === 'servicos') return waStatus(mod, r);
+  if (mod === 'agenda') return msg('compromisso', varsCompromisso(r));
   return '';
 }
 function waStatus(mod, r) {
@@ -146,7 +151,35 @@ function waStatus(mod, r) {
   if (mod === 'servicos' && r.status === 'Ofício enviado') return msg('oficio', vars);
   return msg('andamento', vars);
 }
+/** Dados do compromisso para as mensagens de WhatsApp (título, data, hora e local). */
+function varsCompromisso(r) {
+  const hora = r.inicio ? ', às ' + hhmm(r.inicio) + (r.fim ? ' (até ' + hhmm(r.fim) + ')' : '') : '';
+  const lugar = [r.local, r.municipio].filter(Boolean).join(', ');
+  return { nome: primeiroNome(r.contato), evento: r.titulo || 'compromisso', data: r.data ? fmtDate(r.data) + ' (' + new Date(r.data + 'T12:00').toLocaleDateString('pt-BR', { weekday: 'long' }) + ')' : '', hora, local: lugar ? ', em ' + lugar : '' };
+}
+/** Telefone do contato do compromisso: o do próprio compromisso ou, se vazio, o da pessoa cadastrada com esse nome. */
+const telCompromisso = r => r.telefone || (r.contato && (data.pessoas.find(p => p.nome === r.contato && p.telefone) || {}).telefone) || '';
 const waAniversario = p => msg('aniversario', { nome: primeiroNome(p.nome) });
+/* Aviso ao cidadão: quando a situação muda e ninguém mandou o WhatsApp ainda, fica "aviso pendente".
+   O envio automático exigiria a API paga do WhatsApp; aqui a equipe envia com um toque e o sistema anota. */
+const AVISO_TXT = 'Cidadão avisado pelo WhatsApp';
+function avisoPendente(m, r) {
+  if (!['demandas', 'servicos'].includes(m) || !r || !waLink(r[MODS[m].phone])) return false;
+  const h = r.historico || [];
+  for (let i = h.length - 1; i >= 0; i--) {
+    if (h[i].aviso || h[i].txt === AVISO_TXT) return false;
+    if (String(h[i].txt || '').startsWith('Situação:')) return diasDesde(h[i].em) <= 30;
+  }
+  return false;
+}
+async function marcarAvisado(m, id) {
+  const r = data[m].find(x => x.id === id); if (!r || !avisoPendente(m, r)) return;
+  const historico = (r.historico || []).concat({ em: new Date().toISOString(), txt: AVISO_TXT, por: myName(), aviso: 1 }).slice(-100);
+  try { upsertLocal(m, await store.saveRow(m, id, { historico })); } catch { /* fica pendente; tenta de novo no próximo envio */ }
+}
+/* Ofício sem resposta há mais de 15 dias: aparece em Avisos e no Painel para cobrar o órgão. */
+const DIAS_COBRAR = 15;
+const semResposta = r => diasSemResposta(r) > DIAS_COBRAR;
 
 /* ---------- estado ---------- */
 const data = Object.fromEntries(ORDER.map(m => [m, []]));
@@ -154,7 +187,17 @@ const state = { rota: [], cal: '', disp: null, rem: { ano: '', municipio: '' }, 
 const drawer = { open: false, mod: null, id: null, geo: null };
 let geoMini = null; // mapinha aberto dentro do registro
 let pedidoInstalar = null; // convite do navegador para instalar o app
-const VIEWS = ['agendadia', 'meudia', 'semana', 'agendas', 'graficos', 'admin', 'disparo', 'painel', 'etiquetas', 'conta', 'relatorios', 'importar', 'mapa', 'resumo-emendas', 'cidadao', ...ORDER];
+const appInstalado = () => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch { return false; } };
+const ehIphone = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const ehAndroid = () => /android/i.test(navigator.userAgent);
+function conviteInstalar() {
+  if (appInstalado()) return '';
+  try { if (localStorage.getItem('fc-instalar-fechado')) return ''; } catch { /* ok */ }
+  if (!pedidoInstalar && !ehIphone() && !ehAndroid()) return '';
+  const como = pedidoInstalar ? '' : ehIphone() ? 'No Safari, toque em <b>Compartilhar</b> ⬆ e depois em <b>Adicionar à Tela de Início</b>.' : 'No Chrome, toque no menu <b>⋮</b> e depois em <b>Instalar app</b> (ou <b>Adicionar à tela inicial</b>).';
+  return `<div class="instalar no-print"><img src="/icon-192.png" alt=""><div class="tx"><b>Instale o ${esc(cli.MARCA)} no celular</b><div class="m">Fica um ícone na tela inicial e abre como aplicativo. ${como}</div></div>${pedidoInstalar ? '<button class="btn primary mini" type="button" id="btn-instalar">Instalar</button>' : ''}<button class="btn ghost mini" type="button" data-instalar-fechar aria-label="Agora não">Agora não</button></div>`;
+}
+const VIEWS = ['mensal', 'agendadia', 'meudia', 'semana', 'agendas', 'graficos', 'admin', 'disparo', 'painel', 'etiquetas', 'conta', 'relatorios', 'importar', 'mapa', 'resumo-emendas', 'cidadao', ...ORDER];
 
 function readHash() { const h = location.hash.slice(1); if (VIEWS.includes(h)) state.view = h; }
 window.addEventListener('hashchange', () => { readHash(); state.q = state.qNext || ''; state.filter = state.filterNext || (state.qNext ? 'todos' : 'abertos'); state.filterNext = ''; state.qNext = ''; render(); });
@@ -169,12 +212,12 @@ let loginMode = 'entrar';
 const marcaPub = () => `<div class="pt-badge"><span class="pt-dot" aria-hidden="true"></span>${esc(NOME_GAB())}</div>`;
 /** Topo das páginas abertas: logo sem fundo à esquerda e um botão em pílula à direita (estilo vidro, fundo escuro). */
 const ACOES_PORTAL = { pedido: ['?solicitar', 'Fazer um pedido'], consulta: ['?consulta', 'Acompanhar pedido'], equipe: ['/', 'Entrar'] };
-const topoPortal = (acao = '', semLogo = false) => { const a = ACOES_PORTAL[acao]; return `<div class="pt-fundo" aria-hidden="true"><i></i><i></i><i></i></div><header class="pt-top${semLogo ? ' sem-logo' : ''}"><a class="pt-logo" href="${a && acao !== 'equipe' ? '?solicitar' : '/'}"><img src="/marca/fala-cascavel-branca.svg" alt="Fala Cascavel" width="190" height="61"></a>${a ? `<a class="pt-acao" href="${a[0]}">${a[1]}</a>` : ''}</header>`; };
+const topoPortal = (acao = '', semLogo = false) => { const a = ACOES_PORTAL[acao]; return `<div class="pt-fundo" aria-hidden="true"><i></i><i></i><i></i></div><header class="pt-top${semLogo ? ' sem-logo' : ''}"><a class="pt-logo" href="${a && acao !== 'equipe' ? '?solicitar' : '/'}"><img src="/marca/fala-cascavel-branca.svg" alt="${esc(cli.MARCA)}" width="190" height="61"></a>${a ? `<a class="pt-acao" href="${a[0]}">${a[1]}</a>` : ''}</header>`; };
 const tituloPortal = (t, sub = '') => `<h1 class="pt-h1">${t}</h1>${sub ? `<p class="pt-sub">${sub}</p>` : ''}`;
 function renderLogin(msg = '', ok = '', email = '') {
   const criar = loginMode === 'criar';
   document.body.innerHTML = `<div class="login portal">${topoPortal('pedido', true)}<form class="login-card" id="login" novalidate>
-    <img class="pt-logo-card" src="/marca/fala-cascavel-branca.svg" alt="Fala Cascavel" width="240" height="77">
+    <img class="pt-logo-card" src="/marca/fala-cascavel-branca.svg" alt="${esc(cli.MARCA)}" width="240" height="77">
     ${tituloPortal(criar ? 'Criar minha conta' : 'Entrar no sistema', criar ? 'Use o e-mail que a equipe liberou para você.' : 'Área da equipe do gabinete.')}
     <div class="f"><label for="l-email">E-mail</label><input id="l-email" type="email" autocomplete="username" value="${esc(email)}" required></div>
     <div class="f"><label for="l-pass">${criar ? 'Crie uma senha (mínimo 8 caracteres)' : 'Senha'}</label><input id="l-pass" type="password" autocomplete="${criar ? 'new-password' : 'current-password'}" required></div>
@@ -204,6 +247,19 @@ function renderLogin(msg = '', ok = '', email = '') {
   });
 }
 
+/** Confere a senha na lista pública de senhas vazadas (Have I Been Pwned). Só os 5 primeiros caracteres
+    do código da senha saem do aparelho; a senha em si nunca é enviada. Sem internet, deixa passar. */
+async function senhaVazada(senha) {
+  try {
+    const buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(senha));
+    const hex = [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 6000);
+    const r = await fetch('https://api.pwnedpasswords.com/range/' + hex.slice(0, 5), { headers: { 'Add-Padding': 'true' }, signal: ctl.signal });
+    clearTimeout(tm); if (!r.ok) return 0;
+    const linha = (await r.text()).split('\n').find(l => l.startsWith(hex.slice(5) + ':'));
+    return linha ? parseInt(linha.split(':')[1], 10) || 0 : 0;
+  } catch { return 0; }
+}
 function renderSetPassword(msg = '') {
   document.body.innerHTML = `<div class="login portal">${topoPortal()}<form class="login-card" id="setpw" novalidate>
     <h1>Crie sua senha</h1><div class="m">Você vai usar esta senha para entrar no sistema do gabinete.</div>
@@ -216,6 +272,9 @@ function renderSetPassword(msg = '') {
     const a = $('#p1').value, b = $('#p2').value;
     if (a.length < 8) return renderSetPassword('A senha precisa ter pelo menos 8 caracteres.');
     if (a !== b) return renderSetPassword('As duas senhas não são iguais.');
+    const bt = e.submitter || $('#setpw button[type=submit]'); if (bt) { bt.disabled = true; bt.textContent = 'Conferindo…'; }
+    const vazada = await senhaVazada(a);
+    if (vazada) return renderSetPassword(`Essa senha já apareceu em vazamentos de dados na internet (${vazada.toLocaleString('pt-BR')} vezes). Escolha outra, de preferência uma frase com 3 ou 4 palavras.`);
     try { await store.setPassword(a); mustSetPassword = false; history.replaceState(null, '', location.pathname + '#painel'); startApp(); }
     catch (err) { renderSetPassword(errMsg(err)); }
   });
@@ -251,7 +310,7 @@ function shell() {
   document.body.innerHTML = `
 <header class="top"><div class="wrap">
   <div class="brand">
-    <div class="brand-l"><a href="#painel" class="logo-top" aria-label="Fala Cascavel – início"><img class="lg-claro" src="/marca/fala-cascavel.svg" alt="Fala Cascavel"><img class="lg-escuro" src="/marca/fala-cascavel-branca.svg" alt="Fala Cascavel"></a><h1>${esc(NOME_GAB())}<small>Demandas, ofícios, emendas, proposituras, agenda e pessoas</small></h1></div>
+    <div class="brand-l"><a href="#painel" class="logo-top" aria-label="${esc(cli.MARCA)} – início"><img class="lg-claro" src="/marca/fala-cascavel.svg" alt="${esc(cli.MARCA)}"><img class="lg-escuro" src="/marca/fala-cascavel-branca.svg" alt="${esc(cli.MARCA)}"></a><h1>${esc(NOME_GAB())}<small>Demandas, ofícios, emendas, proposituras, agenda e pessoas</small></h1></div>
     <div style="display:flex;gap:8px;align-items:center">
       <button class="btn ghost" id="btn-tema" type="button" title="Mudar tema claro/escuro" aria-label="Mudar tema claro/escuro">${document.documentElement.dataset.theme === "light" ? "🌙" : "☀️"}</button>
       <button class="btn ghost bell" id="btn-avisos" title="Avisos" aria-label="Avisos">🔔<span class="n" id="avisos-n" hidden></span></button>
@@ -272,10 +331,10 @@ const myName = () => (state.profiles.find(p => p.id === state.session?.user?.id)
 
 function renderTabs() {
   const tabs = [['painel', 'Painel', null]].concat(ORDER.map(m => [m, MODS[m].label, data[m].filter(r => isOpen(m, r)).length]), [['relatorios', 'Relatórios', null]]);
-  const cur = state.view === 'graficos' ? 'relatorios' : state.view === 'disparo' ? 'pessoas' : state.view === 'resumo-emendas' ? 'emendas' : state.view === 'cidadao' ? 'pessoas' : state.view === 'etiquetas' ? 'pessoas' : state.view === 'agendas' || state.view === 'agendadia' ? 'agenda' : state.view === 'importar' ? state.imp.mod : state.view === 'mapa' ? state.mapa.mod : state.view;
+  const cur = state.view === 'graficos' || state.view === 'mensal' ? 'relatorios' : state.view === 'disparo' ? 'pessoas' : state.view === 'resumo-emendas' ? 'emendas' : state.view === 'cidadao' ? 'pessoas' : state.view === 'etiquetas' ? 'pessoas' : state.view === 'agendas' || state.view === 'agendadia' ? 'agenda' : state.view === 'importar' ? state.imp.mod : state.view === 'mapa' ? state.mapa.mod : state.view;
   $('#tabs').innerHTML = tabs.map(([k, l, n]) => `<button class="tab" role="tab" data-go="${k}" aria-selected="${cur === k}">${l}${n != null ? `<span class="n">${n}</span>` : ''}</button>`).join('');
   const nb = $('#btn-new');
-  nb.hidden = ['agendadia', 'agendas', 'conta', 'etiquetas', 'relatorios', 'importar', 'mapa', 'resumo-emendas', 'cidadao'].includes(state.view);
+  nb.hidden = ['mensal', 'agendadia', 'agendas', 'conta', 'etiquetas', 'relatorios', 'importar', 'mapa', 'resumo-emendas', 'cidadao'].includes(state.view);
   nb.textContent = '+ ' + (state.view === 'painel' ? MODS.demandas.novo : MODS[state.view]?.novo || 'Novo');
   $('#btn-export').hidden = !MODS[state.view];
   $('#btn-import').hidden = !MODS[state.view];
@@ -366,7 +425,7 @@ function resumoEquipeTexto() {
   l.push('', '*Pendências de cada um*'); if (pess.length) pess.forEach(([n, p]) => l.push(`• ${n}: ${p.total}${p.atr.length ? ` (⚠️ ${p.atr.length} atrasada${p.atr.length === 1 ? '' : 's'})` : ' ✅'}`)); else l.push('• Ninguém com pendências');
   if (semDono) l.push(`• Sem responsável: ${semDono}`);
   if (semResp) l.push('', `📄 ${semResp} ofício${semResp === 1 ? '' : 's'} sem resposta há ${DIAS_REITERAR}+ dias. Vale reiterar.`);
-  l.push('', 'Veja a sua lista em falacascavel.com.br → Minha lista do dia');
+  l.push('', 'Veja a sua lista em ' + (cli.SITE || 'o sistema') + ' → Minha lista do dia');
   return l.join('\n');
 }
 async function resumoEquipe() {
@@ -410,7 +469,7 @@ function renderPainel() {
   const sem = data.agenda.filter(r => r.data >= t && r.data <= w && r.status !== 'Cancelado').length;
   const kpis = [
     kpi('demandas', data.demandas.filter(r => isOpen('demandas', r)).length, 'demandas em aberto', lateTxt('demandas')),
-    kpi('servicos', data.servicos.filter(r => isOpen('servicos', r)).length, 'ofícios aguardando resposta', lateTxt('servicos')),
+    kpi('servicos', data.servicos.filter(r => isOpen('servicos', r)).length, 'ofícios aguardando resposta', lateTxt('servicos') + (data.servicos.some(semResposta) ? `<span class="alert">${data.servicos.filter(semResposta).length} sem resposta há +${DIAS_COBRAR} dias</span>` : '')),
     kpi('emendas', data.emendas.filter(r => isOpen('emendas', r)).length, 'pedidos em aberto', `<span class="sub">${brl(data.emendas.filter(r => isOpen('emendas', r)).reduce((s, r) => s + (+r.valor_pedido || 0), 0))} pedidos</span>`),
     kpi('agenda', hoje, `compromisso${hoje === 1 ? '' : 's'} hoje`, `<span class="sub">${sem} nos próximos 7 dias</span>`),
   ].join('');
@@ -438,10 +497,11 @@ function renderPainel() {
       + (() => { const lim = addDays(t, -60); const baixas = notas.filter(r => +r.nota <= 2 && String(r.nota_em || '').slice(0, 10) >= lim).sort((a, b) => String(b.nota_em || '').localeCompare(String(a.nota_em || ''))).slice(0, 3);
           return baixas.length ? `<div class="eyebrow" style="margin-top:12px;color:var(--late)">Notas baixas · vale ligar para entender</div>` + baixas.map(r => `<div class="ag-item" data-open="demandas:${r.id}"><div class="ag-when"><b class="estrelas">${'★'.repeat(+r.nota)}</b></div><div style="min-width:0"><div class="t">${r.nota_comentario ? '“' + esc(r.nota_comentario) + '”' : 'Sem comentário'}</div><div class="m">${esc([r.solicitante, r.telefone, r.assunto].filter(Boolean).join(' · '))}</div></div></div>`).join('') : ''; })()
     : `<div class="empty"><b>Nenhuma avaliação ainda</b>Ao concluir uma demanda, toque em WhatsApp: a mensagem já leva o link para o cidadão dar a nota.</div>`;
-  const pend = []; ['demandas', 'servicos'].forEach(m => data[m].forEach(r => { if (isOpen(m, r) && r.prazo && r.prazo <= w) pend.push([m, r]); }));
-  pend.sort((a, b) => a[1].prazo.localeCompare(b[1].prazo));
-  const pendHtml = pend.length ? pend.slice(0, 8).map(([m, r]) => `<div class="ag-item" data-open="${m}:${r.id}"><div class="ag-when"><b>${fmtDate(r.prazo)}</b>${m === 'demandas' ? 'demanda' : 'ofício'}</div><div style="min-width:0"><div class="t">${esc(MODS[m].title(r))}</div><div class="m">${esc(MODS[m].meta(r))}</div></div><span class="pill ${r.prazo < t ? 'k-late' : 'k-and'}">${r.prazo < t ? 'Vencido' : 'Esta semana'}</span></div>`).join('')
-    : `<div class="empty"><b>Nenhum prazo vencido ou nesta semana</b>Prazos aparecem aqui quando faltam 7 dias ou menos.</div>`;
+  const pend = []; ['demandas', 'servicos'].forEach(m => data[m].forEach(r => { if (isOpen(m, r) && ((r.prazo && r.prazo <= w) || (m === 'servicos' && semResposta(r)))) pend.push([m, r]); }));
+  const chavePend = r => r.prazo && r.prazo <= w ? r.prazo : addDays(t, -diasSemResposta(r));
+  pend.sort((a, b) => chavePend(a[1]).localeCompare(chavePend(b[1])));
+  const pendHtml = pend.length ? pend.slice(0, 8).map(([m, r]) => { const sr = !(r.prazo && r.prazo <= w); return `<div class="ag-item" data-open="${m}:${r.id}"><div class="ag-when"><b>${sr ? diasSemResposta(r) + ' dias' : fmtDate(r.prazo)}</b>${m === 'demandas' ? 'demanda' : 'ofício'}</div><div style="min-width:0"><div class="t">${esc(MODS[m].title(r))}</div><div class="m">${esc(MODS[m].meta(r))}</div></div><span class="pill ${sr || r.prazo < t ? 'k-late' : 'k-and'}">${sr ? 'Sem resposta' : r.prazo < t ? 'Vencido' : 'Esta semana'}</span></div>`; }).join('')
+    : `<div class="empty"><b>Nenhum prazo vencido ou nesta semana</b>Prazos aparecem aqui quando faltam 7 dias ou menos. Ofícios sem resposta há mais de ${DIAS_COBRAR} dias também.</div>`;
 
   const col = { novo: 'var(--novo)', and: 'var(--and)', ok: 'var(--ok)', neg: 'var(--neg)' };
   const bars = (rows, maxV, fmt) => `<div class="bars">${rows.map(x => `<div class="bar-row"><span>${esc(x.s)} <span class="m">(${x.n})</span></span><div class="bar"><i style="width:${(x.v / (maxV || 1) * 100).toFixed(1)}%;background:${x.c}"></i></div><span class="num">${fmt(x.v)}</span></div>`).join('')}</div>`;
@@ -454,7 +514,7 @@ function renderPainel() {
   const mun = Object.entries(porMun).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([s, n]) => ({ s, n, v: n, c: 'var(--accent)' }));
   const munHtml = mun.length ? bars(mun, Math.max(...mun.map(x => x.v)), v => v) : `<div class="empty"><b>Sem demandas em aberto</b></div>`;
 
-  return `${banner()}<div class="eyebrow">${fmtDay(t)}</div><div class="ola"><h2 class="sec">Olá${myName() ? ', ' + esc(primeiroNome(myName())) : ''}</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" data-meudia="">✅ Minha lista do dia${(() => { const n = myName() ? pendenciasDe(myName()).total : 0; return n ? ' (' + n + ')' : ''; })()}</button><button class="btn" type="button" data-go="agendadia">📅 Agenda do dia</button><button class="btn" type="button" data-semana>📋 Resumo da semana</button><button class="btn primary" type="button" data-novo="agenda">+ Compromisso</button></div></div>
+  return `${banner()}${conviteInstalar()}<div class="eyebrow">${fmtDay(t)}</div><div class="ola"><h2 class="sec">Olá${myName() ? ', ' + esc(primeiroNome(myName())) : ''}</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" data-meudia="">✅ Minha lista do dia${(() => { const n = myName() ? pendenciasDe(myName()).total : 0; return n ? ' (' + n + ')' : ''; })()}</button><button class="btn" type="button" data-go="agendadia">📅 Agenda do dia</button><button class="btn" type="button" data-semana>📋 Resumo da semana</button><button class="btn primary" type="button" data-novo="agenda">+ Compromisso</button></div></div>
     <div class="kpis">${kpis}</div>${(() => { const n = data.demandas.filter(r => isUrgente('demandas', r)).length; return n ? `<div class="urg-aviso"><span>🚨 <b>${n}</b> demanda${n === 1 ? '' : 's'} urgente${n === 1 ? '' : 's'} em aberto.</span><button class="btn mini" type="button" data-ver-urgentes>Ver quais</button></div>` : ''; })()}${(() => { const n = data.demandas.filter(r => diasParada(r)).length; return n ? `<div class="parada-aviso"><span>⏳ <b>${n}</b> demanda${n === 1 ? '' : 's'} sem novidade há mais de ${DIAS_PARADA} dias. Dê um retorno antes de o cidadão cobrar.</span><button class="btn mini" type="button" data-ver-paradas>Ver quais</button></div>` : ''; })()}
     <div class="cols">
       <div style="display:flex;flex-direction:column;gap:18px;min-width:0">
@@ -502,6 +562,9 @@ function filtered(m) {
     else if (state.filter === 'urgentes') a = a.filter(r => isUrgente(m, r));
     else if (state.filter === 'paradas') a = a.filter(r => m === 'demandas' && diasParada(r)).sort((x, y) => diasParada(y) - diasParada(x));
     else if (state.filter === 'meus') a = a.filter(r => r.responsavel && r.responsavel === myName());
+    else if (state.filter.startsWith('cat:')) a = a.filter(r => categoriaDe(r) === state.filter.slice(4));
+    else if (state.filter === 'outracidade') a = a.filter(r => m === 'demandas' && outraCidade(r));
+    else if (state.filter === 'avisar') a = a.filter(r => avisoPendente(m, r));
     else if (state.filter !== 'todos') a = a.filter(r => r.status === state.filter);
     if (m === 'recepcao') { // fila: quem chegou primeiro aparece primeiro
       if (state.filter === 'hoje') a = data.recepcao.filter(r => String(r.criado_em || '').slice(0, 10) === t);
@@ -510,7 +573,7 @@ function filtered(m) {
       return a;
     }
     const px = { Urgente: -1, Alta: 0, 'Média': 1, Baixa: 2 };
-    a.sort((x, y) => { const ux = isUrgente(m, x) ? 0 : 1, uy = isUrgente(m, y) ? 0 : 1; if (ux !== uy) return ux - uy; const lx = isLate(m, x) ? 0 : 1, ly = isLate(m, y) ? 0 : 1; if (lx !== ly) return lx - ly; const d = (px[x.prioridade] ?? 1) - (px[y.prioridade] ?? 1); if (d) return d; return String(y.criado_em || '').localeCompare(String(x.criado_em || '')); });
+    if (state.filter !== 'semresp') a.sort((x, y) => { const ux = isUrgente(m, x) ? 0 : 1, uy = isUrgente(m, y) ? 0 : 1; if (ux !== uy) return ux - uy; const lx = isLate(m, x) ? 0 : 1, ly = isLate(m, y) ? 0 : 1; if (lx !== ly) return lx - ly; const d = (px[x.prioridade] ?? 1) - (px[y.prioridade] ?? 1); if (d) return d; return String(y.criado_em || '').localeCompare(String(x.criado_em || '')); });
   }
   if (q) a = a.filter(r => Object.values(r).some(v => (typeof v === 'string' || typeof v === 'number') && (String(v).toLowerCase().includes(q) || (qd.length >= 4 && String(v).replace(/\D/g, '').includes(qd)))));
   return a;
@@ -518,6 +581,7 @@ function filtered(m) {
 
 function midText(m, r) {
   if (m === 'demandas') return r.prazo ? 'Prazo ' + fmtDate(r.prazo) : (r.responsavel || '');
+  if (m === 'servicos' && semResposta(r)) return 'Sem resposta há ' + diasSemResposta(r) + ' dias';
   if (m === 'servicos') return r.prazo ? 'Resposta até ' + fmtDate(r.prazo) : (r.data_envio ? 'Enviado ' + fmtDate(r.data_envio) : '');
   if (m === 'emendas') { const v = r.valor_indicado || r.valor_pedido; return v ? brl(v) : ''; }
   if (m === 'tarefas') return r.prazo ? 'Prazo ' + fmtDate(r.prazo) : '';
@@ -535,6 +599,11 @@ function rowHtml(m, r) {
   return `<button class="row${isUrgente(m, r) ? ' row-urg' : ''}" data-open="${m}:${r.id}"><div style="min-width:0"><div class="t">${esc(MODS[m].title(r))}</div><div class="m">${pr}${esc(MODS[m].meta(r))}</div></div><div class="mid m ${m === 'emendas' ? 'num' : ''}">${esc(midText(m, r))}</div><div class="right"><span class="pill ${late ? 'k-late' : STATUS_KIND[kindOf(m, r.status)]}">${late ? 'Atrasado' : esc(r.status)}</span></div></button>`;
 }
 
+// Tipo de pedido da demanda. Pedidos que chegaram antes do banco ter a coluna vêm com "[Emenda]" ou "[Denúncia]" no assunto.
+const categoriaDe = r => r.categoria || (/^\[(Emenda|Denúncia)\]/.exec(r.assunto || '') || [])[1] || 'Pedido';
+// links (http/https) escritos na descrição: viram botão "Abrir link enviado" na demanda
+const linksDe = t => [...new Set((String(t || '').match(/https?:\/\/[^\s<>"']+/gi) || []).map(u => u.replace(/[.,;)]+$/, '')))].slice(0, 3);
+const outraCidade = r => !!r.municipio && !!cfg.cidade_gabinete && semAcento(r.municipio).trim() !== semAcento(cfg.cidade_gabinete).trim();
 function chip(attr, k, l, on) { return `<button class="chip" ${attr}="${esc(k)}" aria-pressed="${on}">${esc(l)}</button>`; }
 
 function renderList(m) {
@@ -551,7 +620,7 @@ function renderList(m) {
     const novos = quemPediuSemCadastro();
     if (novos.length) extra += `<div class="no-print aviso-contatos" style="margin:6px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="m"><b>${novos.length}</b> pessoa(s) que fizeram pedidos ainda não estão na lista.</span><button class="btn mini primary" data-trazer-pedidos>Colocar na lista</button></div>`;
   } else {
-    const opts = [['abertos', 'Em aberto']].concat(M.deadline ? [['atrasados', 'Atrasados']] : []).concat(m === 'demandas' ? [['urgentes', '🚨 Urgentes'], ['paradas', 'Sem retorno ' + DIAS_PARADA + '+ dias']] : []).concat(m === 'servicos' ? [['semresp', 'Sem resposta ' + DIAS_REITERAR + '+ dias']] : []).concat(M.fields.some(f => f.k === 'responsavel') ? [['meus', 'Comigo']] : []).concat([['todos', 'Todos']], M.statuses.map(s => [s[0], s[0]]));
+    const opts = [['abertos', 'Em aberto']].concat(M.deadline ? [['atrasados', 'Atrasados']] : []).concat(m === 'demandas' ? [['urgentes', '🚨 Urgentes'], ['paradas', 'Sem retorno ' + DIAS_PARADA + '+ dias'], ['cat:Emenda', '💰 Pedidos de emenda'], ['cat:Denúncia', '📢 Denúncias'], ['outracidade', '🗺️ Outras cidades']] : []).concat(m === 'servicos' ? [['semresp', 'Sem resposta ' + DIAS_REITERAR + '+ dias']] : []).concat(['demandas', 'servicos'].includes(m) ? [['avisar', 'Avisar cidadão']] : []).concat(M.fields.some(f => f.k === 'responsavel') ? [['meus', 'Comigo']] : []).concat([['todos', 'Todos']], M.statuses.map(s => [s[0], s[0]]));
     chips = opts.map(([k, l]) => chip('data-filter', k, l, state.filter === k)).join('');
     if (['demandas', 'servicos'].includes(m)) extra = `<div class="no-print" style="margin-bottom:4px"><button class="btn mini" data-mapa-de="${m}">Ver no mapa</button></div>`;
     if (m === 'recepcao') { chips = chip('data-filter', 'abertos', 'Fila agora', state.filter === 'abertos') + chip('data-filter', 'hoje', 'Hoje', state.filter === 'hoje') + chip('data-filter', 'todos', 'Todos', state.filter === 'todos'); const n = data.recepcao.filter(r => r.status === 'Aguardando').length; extra = `<div class="m" style="margin-bottom:4px">${n ? `<b>${n}</b> pessoa(s) aguardando.` : 'Ninguém aguardando agora.'}</div>`; }
@@ -627,7 +696,7 @@ function renderConta() {
       <button class="btn primary" type="button" data-backup>Baixar cópia completa (Excel)</button></section>
     <section class="panel"><h3>Usar no celular</h3>
       <p class="m" style="margin-top:0">Instale o sistema na tela inicial do celular ou do computador. Ele abre como um aplicativo, sem a barra do navegador.</p>
-      <button class="btn primary" id="btn-instalar" type="button" ${pedidoInstalar ? '' : 'hidden'}>Instalar o aplicativo</button>
+      ${appInstalado() ? '<p class="m"><b>✓ O aplicativo já está instalado neste aparelho.</b></p>' : `<button class="btn primary" id="btn-instalar" type="button" ${pedidoInstalar ? '' : 'hidden'}>Instalar o aplicativo</button>`}
       <p class="m"><b>Android (Chrome):</b> menu ⋮ → <i>Instalar app</i> ou <i>Adicionar à tela inicial</i>.<br><b>iPhone (Safari):</b> botão Compartilhar ⬆ → <i>Adicionar à Tela de Início</i>.</p></section>
     ${store.configured ? `<section class="panel"><h3>Prestação de contas pública</h3>
       <p class="m" style="margin-top:0">Página aberta para divulgar nas redes, com o que foi conquistado. Só aparece o que a equipe marcar com <b>"Mostrar na prestação de contas pública"</b>: demandas concluídas, ofícios atendidos e emendas indicadas, empenhadas ou pagas. Nome, telefone e endereço do cidadão nunca aparecem.</p>
@@ -636,7 +705,9 @@ function renderConta() {
     <section class="panel"><h3>Formulário para o cidadão</h3>
       <p class="m" style="margin-top:0">Divulgue este link no WhatsApp, Instagram e site. Quem preencher cai direto em <b>Demandas</b>, como "Nova", com origem "Site do gabinete". A pessoa não vê nada do sistema.</p>
       <div class="f"><label for="pub-link">Link do formulário</label><input id="pub-link" value="${esc(linkPublico())}" readonly></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn mini" id="pub-copiar" type="button">Copiar link</button><a class="btn mini wa" href="${esc('https://wa.me/?text=' + encodeURIComponent('Precisa de ajuda do gabinete do ' + DEP() + '? Faça seu pedido aqui: ' + linkPublico()))}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a><a class="btn mini ghost" href="${esc(linkPublico())}" target="_blank" rel="noopener">Ver formulário</a></div></section>` : ''}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn mini" id="pub-copiar" type="button">Copiar link</button><a class="btn mini wa" href="${esc('https://wa.me/?text=' + encodeURIComponent('Precisa de ajuda do gabinete do ' + DEP() + '? Faça seu pedido aqui: ' + linkPublico()))}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a><a class="btn mini ghost" href="${esc(linkPublico())}" target="_blank" rel="noopener">Ver formulário</a></div>
+      <p class="m" style="margin:14px 0 6px">No formulário a pessoa escolhe: <b>Pedido</b>, <b>Emenda</b>, <b>Denúncia</b> (pode ser anônima) ou <b>Outra cidade</b>. Links que já abrem na opção certa:</p>
+      ${[['emenda', '💰 Pedir emenda'], ['denuncia', '📢 Denúncia'], ['outra-cidade', '🗺️ Outra cidade']].map(([k, l]) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><b style="min-width:130px">${l}</b><input readonly value="${esc(linkPublico() + '=' + k)}" style="flex:1;min-width:200px"><button class="btn mini" type="button" data-copiar-cfg="${esc(linkPublico() + '=' + k)}">Copiar</button></div>`).join('')}</section>` : ''}
     ${gcal.googleAvailable ? `<section class="panel"><h3>Google Agenda</h3>
       <div class="f"><label for="g-cal">ID do calendário do parlamentar</label><input id="g-cal" value="${esc(gcal.calendarId())}"></div>
       <p class="m">Use "primary" para o seu calendário principal, ou o ID que aparece em Configurações do calendário → Integrar agenda (termina em @group.calendar.google.com ou é o e-mail do parlamentar).</p>
@@ -652,7 +723,7 @@ function render() {
   const hadFocus = document.activeElement && document.activeElement.id === 'q'; const pos = hadFocus ? document.activeElement.selectionStart : 0;
   if (state.view !== 'etiquetas') $('#page-css').textContent = '';
   if (state.view === 'admin') setTimeout(async () => { const b = $('#modelos-box'); if (b) b.innerHTML = await modelosHtml(); carregarAdmin(); }, 0);
-  main.innerHTML = state.view === 'painel' ? renderPainel() : state.view === 'semana' ? renderSemana() : state.view === 'meudia' ? renderMeuDia() : state.view === 'agendas' ? renderAgendas() : state.view === 'agendadia' ? renderAgendaDia() : state.view === 'etiquetas' ? renderEtiquetas() : state.view === 'conta' ? renderConta() : state.view === 'admin' ? renderAdmin() : state.view === 'graficos' ? renderGraficos() : state.view === 'relatorios' ? renderRelatorios() : state.view === 'importar' ? renderImportar() : state.view === 'mapa' ? renderMapa() : state.view === 'resumo-emendas' ? renderResumoEmendas() : state.view === 'cidadao' ? renderCidadao() : state.view === 'disparo' ? renderDisparo() : renderList(state.view);
+  main.innerHTML = state.view === 'painel' ? renderPainel() : state.view === 'semana' ? renderSemana() : state.view === 'meudia' ? renderMeuDia() : state.view === 'agendas' ? renderAgendas() : state.view === 'agendadia' ? renderAgendaDia() : state.view === 'etiquetas' ? renderEtiquetas() : state.view === 'conta' ? renderConta() : state.view === 'admin' ? renderAdmin() : state.view === 'graficos' ? renderGraficos() : state.view === 'mensal' ? renderMensal() : state.view === 'relatorios' ? renderRelatorios() : state.view === 'importar' ? renderImportar() : state.view === 'mapa' ? renderMapa() : state.view === 'resumo-emendas' ? renderResumoEmendas() : state.view === 'cidadao' ? renderCidadao() : state.view === 'disparo' ? renderDisparo() : renderList(state.view);
   if (state.view === 'mapa') setTimeout(desenharMapa, 0); else mapaLib.destruir();
   if (hadFocus) { const q = $('#q'); if (q) { q.focus(); try { q.setSelectionRange(pos, pos); } catch { /* ok */ } } }
   if (drawer.open) refreshDatalists();
@@ -674,7 +745,7 @@ function fieldInput(f, v, ro) {
   if (f.type === 'textarea') return `<textarea id="${id}" ${dis}>${esc(v)}</textarea>`;
   if (f.type === 'money') return `<input id="${id}" inputmode="decimal" placeholder="0,00" value="${v !== '' && v != null ? esc(Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2 })) : ''}" ${dis}>`;
   const type = ['date', 'time', 'number', 'tel', 'email', 'url'].includes(f.type) ? f.type : 'text';
-  if (type === 'tel') return `<input id="${id}" type="tel" inputmode="numeric" maxlength="20" placeholder="(45) 99999-9999" value="${esc(v)}" autocomplete="off" ${dis}>`;
+  if (type === 'tel') return `<input id="${id}" type="tel" inputmode="numeric" maxlength="20" placeholder="(${cli.DDD}) 99999-9999" value="${esc(v)}" autocomplete="off" ${dis}>`;
   const list = f.orgaos ? 'list="dl-orgaos" placeholder="Escolha ou digite o órgão"' : f.list ? 'list="dl-munis"' : f.people ? 'list="dl-pessoas"' : f.team ? 'list="dl-equipe"' : '';
   return `<input id="${id}" type="${type}" value="${esc(f.type === 'time' ? hhmm(v) : v)}" ${list} ${f.mono ? 'style="font-family:var(--mono)"' : ''} autocomplete="off" ${dis}>`;
 }
@@ -692,7 +763,12 @@ function openDrawer(mod, id, preset = {}) {
   const hist = rec && rec.historico && rec.historico.length ? `<div class="hist"><span class="eyebrow">Histórico</span><ol>${rec.historico.slice().reverse().map(h => `<li><time>${fmtStamp(h.em)}</time><span>${esc(h.txt)}${h.por ? ' <span class="m">· ' + esc(h.por) + '</span>' : ''}</span></li>`).join('')}</ol></div>` : '';
   // ações rápidas
   const acts = [];
-  if (rec && M.phone) { const wa = waLink(rec[M.phone], waTexto(mod, rec)); if (wa) acts.push(`<a class="btn wa mini" href="${esc(wa)}" target="_blank" rel="noopener">Abrir WhatsApp</a>`); }
+  if (rec && M.phone && mod !== 'agenda') { const wa = waLink(rec[M.phone], waTexto(mod, rec)); const pend = avisoPendente(mod, rec); if (wa) acts.push(`<a class="btn wa mini" href="${esc(wa)}" target="_blank" rel="noopener" data-avisar="${mod}:${rec.id}">${pend ? 'Avisar da nova situação (WhatsApp)' : 'Abrir WhatsApp'}</a>`); }
+  if (rec && mod === 'agenda') {
+    const wa = waLink(telCompromisso(rec), waTexto('agenda', rec));
+    acts.push(wa ? `<a class="btn wa mini" href="${esc(wa)}" target="_blank" rel="noopener">📲 Mandar compromisso para ${esc(primeiroNome(rec.contato) || 'o contato')} no WhatsApp</a>`
+      : `<button class="btn mini" type="button" disabled title="Preencha o telefone do contato e salve">📲 Mandar no WhatsApp (falta o telefone do contato)</button>`);
+  }
   if (rec && mod === 'pessoas') {
     const linked = ['demandas', 'servicos', 'emendas'].reduce((n, m) => n + data[m].filter(x => [x.solicitante, x.beneficiario, x.quem_pediu].includes(rec.nome)).length, 0);
     acts.push(`<button class="btn mini primary" type="button" data-cid="${esc(rec.nome)}" data-cid-tel="${esc(rec.telefone || '')}">Histórico do cidadão</button>`);
@@ -702,6 +778,8 @@ function openDrawer(mod, id, preset = {}) {
   if (rec && mod === 'agenda') acts.push(`<button class="btn mini wa" type="button" data-disp-convite>Convidar pessoas pelo WhatsApp</button>`);
   if (rec && mod === 'agenda' && rec.data) acts.push(`<a class="btn mini" href="${esc(ags.linkGoogleEvento(rec))}" target="_blank" rel="noopener">📅 Pôr no Google Agenda</a>`);
   if (rec && mod === 'recepcao') acts.push(`<button class="btn mini primary" type="button" data-recep-demanda>Transformar em demanda</button>`, `<button class="btn mini" type="button" data-cid="${esc(rec.nome)}" data-cid-tel="${esc(rec.telefone || '')}">Histórico de ${esc(primeiroNome(rec.nome))}</button>`);
+  if (rec && mod === 'demandas') linksDe(rec.descricao).forEach((u, i, all) => acts.push(`<a class="btn mini" style="color:inherit;text-decoration:none" href="${esc(u)}" target="_blank" rel="noopener noreferrer">🔗 Abrir link enviado${all.length > 1 ? ' ' + (i + 1) : ''}</a>`));
+  if (rec && mod === 'demandas' && categoriaDe(rec) === 'Emenda') acts.push(`<button class="btn mini primary" type="button" data-dem-emenda>💰 Cadastrar em Emendas</button>`);
   if (rec && mod === 'demandas' && kindOf('demandas', rec.status) === 'ok') acts.push(`<button class="btn mini primary" type="button" data-arte-atendido>📸 Arte "Pedido atendido" para o Instagram</button>`);
   const lid = rec && mod === 'demandas' && rec.tipo_doc === 'Liderança de Governo', abertaDem = rec && kindOf('demandas', rec.status) !== 'ok';
   if (rec && mod === 'demandas') acts.push(`<button class="btn mini${abertaDem && !lid ? ' primary' : ''}" type="button" data-oficio-de>${esc(rotuloDocDemanda(rec))}</button>`);
@@ -731,6 +809,7 @@ function openDrawer(mod, id, preset = {}) {
   carregarMiniaturas();
   if (M.geo) iniciarGeo();
   // ao escolher uma pessoa cadastrada, preenche telefone e município
+  if (mod === 'agenda') { const el = $('#f-contato'), t = $('#f-telefone'); if (el && t) el.addEventListener('change', () => { const p = data.pessoas.find(x => x.nome === el.value); if (p && p.telefone && !t.value) t.value = p.telefone; }); }
   ['solicitante', ...(mod === 'recepcao' ? ['nome'] : [])].forEach(k => { const el = $('#f-' + k); if (el) el.addEventListener('change', () => { const p = data.pessoas.find(x => x.nome === el.value); if (!p) return; [['telefone', 'telefone'], ['municipio', 'municipio'], ['bairro', 'bairro']].forEach(([a, b]) => { const t = $('#f-' + a); if (t && !t.value && p[b]) t.value = p[b]; }); }); });
   setTimeout(() => { const f = $('#f-' + (M.fields.find(x => x.type !== 'select') || M.fields[0]).k); f && f.focus(); }, 30);
 }
@@ -758,7 +837,7 @@ async function geoBuscar() {
     const mun = $('#f-municipio')?.value || cfg.cidade_gabinete || '';
     const bairro = ($('#f-bairro')?.value || '').trim();
     const txt = bairro && !t.toLowerCase().includes(bairro.toLowerCase()) ? t + ', ' + bairro : t;
-    const p = await mapaLib.buscarEndereco(txt, { mun, uf: UF_GAB() || 'PR' });
+    const p = await mapaLib.buscarEndereco(txt, { mun, uf: UF_GAB() || cli.UF });
     if (!p) toast('Endereço não encontrado. Confira o nome da rua ou toque no mapa no local certo.');
     else { const aviso = p.aviso; drawer.geo = [p[0], p[1]]; geoMini?.marcar(drawer.geo, true); geoInfo(); if (aviso) toast(aviso); }
   } catch (e) { toast(errMsg(e)); }
@@ -795,7 +874,7 @@ async function saveDrawer() {
   if (missing.length) { const e = $('#frm-err'); e.hidden = false; e.textContent = 'Preencha: ' + missing.join(', ') + '.'; return; }
   // trava de telefone: confere só o que foi digitado ou mudado (cadastros antigos continuam salvando)
   const telRuim = M.fields.filter(f => f.type === 'tel' && rec[f.k] && digitosTel(rec[f.k]) !== digitosTel(old?.[f.k]) && !telefoneOk(rec[f.k]));
-  if (telRuim.length) { const e = $('#frm-err'); e.hidden = false; e.textContent = 'Telefone inválido. Digite com DDD: (45) 99999-9999 para celular ou (45) 3333-4444 para fixo.'; const i = $('#f-' + telRuim[0].k); if (i) i.focus(); return; }
+  if (telRuim.length) { const e = $('#frm-err'); e.hidden = false; e.textContent = `Telefone inválido. Digite com DDD: (${cli.DDD}) 99999-9999 para celular ou (${cli.DDD}) 3333-4444 para fixo.`; const i = $('#f-' + telRuim[0].k); if (i) i.focus(); return; }
   M.fields.filter(f => f.type === 'tel' && rec[f.k] && telefoneOk(rec[f.k])).forEach(f => { rec[f.k] = mascaraTel(rec[f.k]); });
   if (!old && !drawer.parecidoOk) {
     const par = pedidosParecidos(mod, rec);
@@ -835,7 +914,7 @@ async function saveDrawer() {
       else toast('A demanda “' + demFechada.assunto + '” também foi concluída');
     } else if (old && old.status !== st && M.phone && row[M.phone] && ['demandas', 'servicos'].includes(mod)) {
       const wa = waLink(row[M.phone], waStatus(mod, row));
-      if (wa) setTimeout(() => toastAcao('Avisar ' + (primeiroNome(row.solicitante) || 'o cidadão') + ' da nova situação?', wa, 'Avisar no WhatsApp'), 400);
+      if (wa) setTimeout(() => toastAcao('Avisar ' + (primeiroNome(row.solicitante) || 'o cidadão') + ' da nova situação?', wa, 'Avisar no WhatsApp', `data-avisar="${mod}:${row.id}"`, 60000), 400);
     }
     if (mod === 'agenda' && gcal.isConnected()) {
       try { const gid = await gcal.pushEvent(row); if (gid !== (row.google_event_id || null)) { row = await store.saveRow('agenda', row.id, { google_event_id: gid }); upsertLocal('agenda', row); } toast('Google Agenda atualizado'); }
@@ -882,9 +961,9 @@ function legendaAtendido(d) {
   const tag = t => '#' + semAcento(t).replace(/[^a-z0-9]/g, '');
   return [`✅ Pedido atendido!`, '',
     `${d.assunto || 'Pedido da comunidade'}${d.bairro && !semAcento(d.assunto).includes(semAcento(d.bairro)) ? ' no bairro ' + d.bairro : ''}.`,
-    `O pedido chegou ao gabinete pelo Fala Cascavel${ofs.length ? `, foi encaminhado por ofício${org ? ' à ' + org : ''}` : ''} e agora está resolvido. 💪`, '',
-    'Trabalho sério se faz ouvindo a população. Tem algum problema no seu bairro? Faça seu pedido em falacascavel.com.br ou pelo link da bio.', '',
-    ['#Cascavel', '#FalaCascavel', '#PedidoAtendido', d.bairro && tag(d.bairro), cfg.deputado_nome && tag(cfg.deputado_nome)].filter(Boolean).join(' ')].join('\n');
+    `O pedido chegou ao gabinete pelo ${cli.MARCA}${ofs.length ? `, foi encaminhado por ofício${org ? ' à ' + org : ''}` : ''} e agora está resolvido. 💪`, '',
+    'Trabalho sério se faz ouvindo a população. Tem algum problema no seu bairro? Faça seu pedido em ' + (cli.SITE || 'nosso site') + ' ou pelo link da bio.', '',
+    [...cli.HASHTAGS, '#PedidoAtendido', d.bairro && tag(d.bairro), cfg.deputado_nome && tag(cfg.deputado_nome)].filter(Boolean).join(' ')].join('\n');
 }
 async function arteAtendido(btn) {
   const d = data.demandas.find(x => x.id === drawer.id); if (!d) return;
@@ -1026,7 +1105,7 @@ function blocoDestinatario(r, tipo) {
   if (tipo !== 'oficio' || dest || !orgao) return { destinatario: dest, orgao };
   const fem = /^(secretaria|procuradoria|controladoria|ag[êe]ncia|companhia|c[âa]mara|prefeitura|coordenadoria|diretoria|funda[çc][ãa]o|autarquia|superintend[êe]ncia|guarda|defesa|ouvidoria|assessoria)\b/i.test(orgao);
   const cidade = (r.municipio || cfg.cidade_gabinete || '').trim();
-  const uf = UF_GAB() || 'PR';
+  const uf = UF_GAB() || cli.UF;
   return { destinatario: (fem ? 'À ' : 'Ao ') + orgao, orgao: cidade ? cidade + (uf && !cidade.includes(uf) ? ' – ' + uf : '') : '' };
 }
 // moções: texto e justificativa conforme o tipo (aplauso, congratulações, pesar)
@@ -1034,7 +1113,7 @@ function textoMocao(r) {
   const quem = (r.destinatario || '').trim() || '(nome do homenageado)';
   const motivo = String(r.ementa || '').replace(/\s*\n+\s*/g, ' ').trim().replace(/\.$/, '');
   const mot = motivo ? (/^(a|à|ao|aos|às|as|pel[oa]s?|por|em|no|na|pela)\b/i.test(motivo) ? motivo.charAt(0).toLowerCase() + motivo.slice(1) : 'pelo seguinte motivo: ' + motivo.charAt(0).toLowerCase() + motivo.slice(1)) : '';
-  const cidade = cfg.cidade_gabinete || 'Cascavel';
+  const cidade = cfg.cidade_gabinete || cli.CIDADE;
   const fecho = 'Diante do exposto, conto com o apoio dos nobres Pares para a aprovação desta Moção.';
   if (/Pesar/.test(r.tipo)) return {
     titulo: 'MOÇÃO DE PESAR',
@@ -1050,7 +1129,7 @@ function textoMocao(r) {
 // projeto de lei: artigos numerados a partir do campo Texto (um por linha) + vigência
 const ORD = ['1º', '2º', '3º', '4º', '5º', '6º', '7º', '8º', '9º'];
 function textoProjetoLei(r) {
-  const cidade = cfg.cidade_gabinete || 'Cascavel';
+  const cidade = cfg.cidade_gabinete || cli.CIDADE;
   let itens = String(r.texto || '').split(/\n+/).map(x => x.trim()).filter(Boolean).map(x => x.replace(/^art(igo)?\.?\s*\d+\s*[º°o]?\s*[-–.:]?\s*/i, ''));
   const temVig = itens.some(x => /entra em vigor/i.test(x));
   if (!itens.length) itens = ['(escreva aqui o que a lei determina)'];
@@ -1060,7 +1139,7 @@ function textoProjetoLei(r) {
   const ementa = String(r.ementa || '').trim().replace(/\.$/, '') + '.';
   return {
     titulo: tit, ementa, forca: true,
-    texto: [`A Câmara Municipal de ${cidade}, Estado do Paraná, aprova, e o Prefeito Municipal sanciona a seguinte Lei:`, ...arts].join('\n'),
+    texto: [`A Câmara Municipal de ${cidade}, ${cli.ESTADO_DE}, aprova, e o Prefeito Municipal sanciona a seguinte Lei:`, ...arts].join('\n'),
     justificativa: [`O presente Projeto de Lei, que “${ementa.slice(0, -1)}”, atende a uma necessidade da população de ${cidade} e busca melhorar a qualidade de vida dos munícipes.`, 'A proposta é de interesse público e está de acordo com a competência legislativa do Município para tratar de assuntos de interesse local, nos termos do art. 30, inciso I, da Constituição Federal.', 'Diante do exposto, conto com o apoio dos nobres Pares para a aprovação deste Projeto de Lei.'] };
 }
 function docTipo(mod, r) {
@@ -1353,7 +1432,7 @@ function quemPediuSemCadastro(fonte) {
   const ja = new Set(); data.pessoas.forEach(p => chavesPessoa(p.nome, p.telefone).forEach(k => ja.add(k)));
   const out = []; const visto = new Map();
   const add = (nome, tel, bairro, municipio, quando, origem) => {
-    nome = String(nome || '').trim(); if (!nome && !tel) return;
+    nome = String(nome || '').trim(); if (/^an[oô]nimo$/i.test(nome)) nome = ''; if (!nome && !tel) return;
     const ks = chavesPessoa(nome, tel); if (!ks.length || ks.some(k => ja.has(k))) return;
     const prev = ks.map(k => visto.get(k)).find(Boolean);
     if (prev) { prev.n++; if (!prev.telefone && tel) prev.telefone = tel; if (!prev.bairro && bairro) prev.bairro = bairro; if (!prev.municipio && municipio) prev.municipio = municipio; if (quando > prev.ultimo) prev.ultimo = quando; ks.forEach(k => visto.set(k, prev)); return; }
@@ -1422,6 +1501,8 @@ function avisos() {
     else if (r.prazo <= am) itens.push({ m, r, nivel: 'and', txt: r.prazo === t ? 'Prazo vence hoje' : 'Prazo vence amanhã', urg: 1 });
   }));
   data.tarefas.forEach(r => { if (isOpen('tarefas', r) && r.prazo && r.prazo <= t && (!r.responsavel || r.responsavel === myName())) itens.push({ m: 'tarefas', r, nivel: r.prazo < t ? 'late' : 'and', txt: r.prazo < t ? 'Tarefa atrasada desde ' + fmtDate(r.prazo) : 'Tarefa para hoje', urg: 1 }); });
+  data.servicos.forEach(r => { if (semResposta(r) && !(r.prazo && r.prazo < t)) itens.push({ m: 'servicos', r, nivel: 'late', txt: 'Sem resposta há ' + diasSemResposta(r) + ' dias. Cobrar o órgão.', urg: 1, tag: 'Cobrar' }); });
+  ['demandas', 'servicos'].forEach(m => data[m].forEach(r => { if (avisoPendente(m, r)) itens.push({ m, r, nivel: 'and', txt: 'Situação mudou para “' + r.status + '”. Avise ' + (primeiroNome(r.solicitante) || 'o cidadão') + '.', urg: 1, wa: waLink(r[MODS[m].phone], waStatus(m, r)), waLabel: 'Avisar', avisar: m + ':' + r.id }); }));
   data.demandas.forEach(r => { if (r.status === 'Nova' && r.origem === 'Site do gabinete') itens.push({ m: 'demandas', r, nivel: 'novo', txt: 'Pedido novo pelo site', urg: 1 }); });
   data.demandas.forEach(r => { if (isUrgente('demandas', r) && !itens.some(i => i.r === r)) itens.push({ m: 'demandas', r, nivel: 'late', txt: '🚨 Urgente · ' + (r.status || ''), urg: 1 }); });
   data.demandas.forEach(r => { if (r.nota != null && +r.nota <= 2 && String(r.nota_em || '').slice(0, 10) >= addDays(t, -7)) itens.push({ m: 'demandas', r, nivel: 'late', txt: 'Cidadão deu nota ' + r.nota + ' · ligue para entender', urg: 1 }); });
@@ -1444,8 +1525,8 @@ function abrirAvisos() {
     <div class="dr-body" style="display:block">
       ${podeNotif ? '<div class="dr-actions" style="margin-bottom:12px"><button class="btn mini" id="av-notif" type="button">Receber estes avisos no computador</button></div>' : ''}
       ${backupAtrasado() ? `<div class="ag-item" style="cursor:default"><div class="ag-when"><b>Cópia</b></div><div style="min-width:0"><div class="t">Fazer cópia de segurança</div><div class="m">${state.backup?.em ? 'A última foi há ' + diasDesde(state.backup.em) + ' dias' : 'Ainda não foi feita nenhuma'}. Guarde o arquivo no Google Drive ou no e-mail.</div></div><button class="btn mini primary" type="button" data-backup>Baixar</button></div>` : ''}
-      ${itens.length ? itens.map(i => `<div class="ag-item" data-open="${i.m}:${i.r.id}"><div class="ag-when"><b>${esc(MODS[i.m].sing || MODS[i.m].label)}</b></div><div style="min-width:0"><div class="t">${esc(titulo(i))}</div><div class="m">${esc(i.txt)}</div></div>${i.wa ? `<a class="btn wa mini" href="${esc(i.wa)}" target="_blank" rel="noopener" data-stop>Parabenizar</a>` : `<span class="pill k-${i.nivel}">${i.nivel === 'late' ? 'Vencido' : i.nivel === 'novo' ? 'Novo' : 'Hoje'}</span>`}</div>`).join('')
-        : backupAtrasado() ? '' : '<div class="empty"><b>Nenhum aviso hoje</b>Prazos vencendo, pedidos do site, compromissos e aniversários do dia aparecem aqui.</div>'}
+      ${itens.length ? itens.map(i => `<div class="ag-item" data-open="${i.m}:${i.r.id}"><div class="ag-when"><b>${esc(MODS[i.m].sing || MODS[i.m].label)}</b></div><div style="min-width:0"><div class="t">${esc(titulo(i))}</div><div class="m">${esc(i.txt)}</div></div>${i.wa ? `<a class="btn wa mini" href="${esc(i.wa)}" target="_blank" rel="noopener" data-stop${i.avisar ? ` data-avisar="${i.avisar}"` : ''}>${i.waLabel || 'Parabenizar'}</a>` : `<span class="pill k-${i.nivel}">${i.tag || (i.nivel === 'late' ? 'Vencido' : i.nivel === 'novo' ? 'Novo' : 'Hoje')}</span>`}</div>`).join('')
+        : backupAtrasado() ? '' : '<div class="empty"><b>Nenhum aviso hoje</b>Prazos vencendo, ofícios sem resposta, cidadãos a avisar, pedidos do site, compromissos e aniversários do dia aparecem aqui.</div>'}
     </div></aside>`;
 }
 function notificarNoComputador() {
@@ -1457,8 +1538,9 @@ function notificarNoComputador() {
     const urg = data.demandas.filter(r => isUrgente('demandas', r)).length;
     const ag = data.agenda.filter(r => r.data === hoje && r.status !== 'Cancelado').sort((a, b) => hhmm(a.inicio).localeCompare(hhmm(b.inicio)));
     if (!urgentes && !ag.length) return;
-    const venc = itens.filter(i => i.nivel === 'late' && !/Urgente|nota/.test(i.txt)).length, site = itens.filter(i => i.nivel === 'novo').length, aniv = itens.filter(i => i.m === 'pessoas').length;
-    const partes = [ag.length && (ag.length === 1 ? '1 compromisso hoje' : ag.length + ' compromissos hoje') + (ag[0].inicio ? ' (o primeiro às ' + hhmm(ag[0].inicio) + ')' : ''), urg && '🚨 ' + urg + ' urgente(s)', venc && venc + ' prazo(s) vencido(s)', site && site + ' pedido(s) novo(s) pelo site', aniv && aniv + ' aniversariante(s) hoje'].filter(Boolean);
+    const venc = itens.filter(i => i.nivel === 'late' && !i.tag && !/Urgente|nota/.test(i.txt)).length, site = itens.filter(i => i.nivel === 'novo').length, aniv = itens.filter(i => i.m === 'pessoas').length;
+    const cobrar = itens.filter(i => i.tag === 'Cobrar').length, avisar = itens.filter(i => i.avisar).length;
+    const partes = [ag.length && (ag.length === 1 ? '1 compromisso hoje' : ag.length + ' compromissos hoje') + (ag[0].inicio ? ' (o primeiro às ' + hhmm(ag[0].inicio) + ')' : ''), urg && '🚨 ' + urg + ' urgente(s)', venc && venc + ' prazo(s) vencido(s)', cobrar && cobrar + ' ofício(s) sem resposta há +' + DIAS_COBRAR + ' dias', avisar && avisar + ' cidadão(s) para avisar no WhatsApp', site && site + ' pedido(s) novo(s) pelo site', aniv && aniv + ' aniversariante(s) hoje'].filter(Boolean);
     new Notification(NOME_GAB(), { body: partes.join(' · ') || urgentes + ' aviso(s) para hoje' });
     localStorage.setItem(chave, hoje);
   } catch { /* navegador sem suporte */ }
@@ -1625,7 +1707,7 @@ function renderRelatorios() {
   const linha = r => { const d = fmtDataBR(String(DATA_REL[m](r) || '').slice(0, 10)); const loc = [r.bairro, r.municipio].filter(Boolean).join(', ');
     const c = { demandas: [d, r.assunto, r.solicitante, loc, r.status], servicos: [d, r.servico, r.orgao, loc || r.local, r.status], emendas: [d, r.objeto, r.beneficiario, brl(val(r)), r.status], proposituras: [d, r.ementa, [r.tipo, r.numero && 'nº ' + r.numero].filter(Boolean).join(' '), r.tema, r.status], agenda: [d + (r.inicio ? ' ' + hhmm(r.inicio) : ''), r.titulo, r.local || r.municipio, r.contato, r.status], tarefas: [d, r.titulo, r.responsavel, r.relacionado, r.status], recepcao: [d + (r.hora_chegada ? ' ' + hhmm(r.hora_chegada) : ''), r.nome, r.motivo, r.atendente, r.status], pessoas: [d, r.nome, r.tipo, loc, r.telefone] }[m];
     return `<tr data-open="${m}:${r.id}">${c.map(x => `<td>${esc(x || '')}</td>`).join('')}</tr>`; };
-  return `<div class="no-print" style="margin-bottom:8px"><button class="btn primary" data-go="graficos">📊 Ver relatórios em gráficos</button></div><h2 class="sec">Relatórios</h2><div class="m no-print" style="margin-top:2px">Escolha o assunto e o período. Para salvar em PDF, toque em "Imprimir / salvar PDF" e escolha <b>Salvar como PDF</b> no destino da impressora.</div>
+  return `<div class="no-print" style="margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" data-go="mensal">📄 Relatório do mês (prestação de contas)</button><button class="btn" data-go="graficos">📊 Ver relatórios em gráficos</button></div><h2 class="sec">Relatórios</h2><div class="m no-print" style="margin-top:2px">Escolha o assunto e o período. Para salvar em PDF, toque em "Imprimir / salvar PDF" e escolha <b>Salvar como PDF</b> no destino da impressora.</div>
     <div class="filters">
       ${sel('mod', 'Relatório de', ORDER.map(k => [k, MODS[k].label]), m, '')}
       <div class="f"><label for="rl-de">De</label><input id="rl-de" type="date" data-rel="de" value="${esc(f.de)}"></div>
@@ -1654,6 +1736,60 @@ function renderRelatorios() {
       ${m === 'servicos' ? rankingHtml() : ''}
       <section class="panel" style="margin-top:14px"><h3>Lista (${rows.length})</h3><div class="rtab-wrap"><table class="rtab det"><thead><tr>${colsDet.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(linha).join('')}</tbody></table></div></section>`
       : '<div class="empty"><b>Nenhum registro nesse filtro</b>Mude o período ou os filtros acima.</div>'}
+    </div>`;
+}
+/* ---------- relatório mensal (prestação de contas em PDF) ---------- */
+const diaLocal = v => { const t = String(v || ''); return t.length > 10 ? ymd(new Date(t)) : t.slice(0, 10); };
+/** Dia em que o registro passou para uma situação do tipo pedido (ok/neg). Sem histórico, usa a última atualização. */
+function diaDaSituacao(m, r, tipos) {
+  const h = (r.historico || []).filter(x => { const mm = /→\s*(.+)$/.exec(String(x.txt || '')) || /^Cadastrado como “(.+)”$/.exec(String(x.txt || '')); return mm && tipos.includes(kindOf(m, mm[1].trim())); }).pop();
+  if (h) return diaLocal(h.em);
+  return tipos.includes(kindOf(m, r.status)) ? diaLocal(r.atualizado_em || r.criado_em) : '';
+}
+function renderMensal() {
+  const hoje = todayStr(), mes = state.mensal || hoje.slice(0, 7);
+  const [y, mo] = mes.split('-').map(Number); const ant = ymd(new Date(y, mo - 2, 1)).slice(0, 7);
+  const meses = [...Array(24)].map((_, i) => ymd(new Date(+hoje.slice(0, 4), +hoje.slice(5, 7) - 1 - i, 1)).slice(0, 7));
+  const noMes = (v, k = mes) => diaLocal(v).slice(0, 7) === k;
+  const recebidas = data.demandas.filter(r => noMes(r.criado_em));
+  const recebidasAnt = data.demandas.filter(r => noMes(r.criado_em, ant)).length;
+  const concluidas = data.demandas.filter(r => noMes(diaDaSituacao('demandas', r, ['ok'])) && kindOf('demandas', r.status) === 'ok');
+  const oficios = data.servicos.filter(r => noMes(r.data_envio || r.criado_em));
+  const respondidos = data.servicos.filter(r => ['ok', 'neg'].includes(kindOf('servicos', r.status)) && noMes(diaDaSituacao('servicos', r, ['ok', 'neg'])));
+  const atendidos = respondidos.filter(r => kindOf('servicos', r.status) === 'ok').length;
+  const notas = data.demandas.filter(r => r.nota != null && noMes(r.nota_em));
+  const media = notas.length ? (notas.reduce((a, r) => a + +r.nota, 0) / notas.length).toFixed(1).replace('.', ',') : '—';
+  const emendasPagas = data.emendas.filter(r => r.status === 'Paga' && noMes(diaDaSituacao('emendas', r, ['ok'])));
+  const pend = data.servicos.filter(semResposta).length;
+  const dif = recebidas.length - recebidasAnt;
+  const kpi = (t, n, sub) => `<div class="kpi"><span class="eyebrow">${t}</span><span class="big">${n}</span><span class="sub">${sub}</span></div>`;
+  const bloco = (t, pares, total, vazio) => `<section class="panel rel-box"><h3>${t}</h3>${grafBarras(pares, { max: 15, total, vazio })}</section>`;
+  const nomeM = nomeMes(mes);
+  return `<div class="no-print" style="margin-bottom:8px"><button class="btn ghost" data-go="relatorios">← Relatórios</button></div>
+    <h2 class="sec no-print">Relatório do mês</h2>
+    <div class="m no-print" style="margin-top:2px">Resumo para prestação de contas: pedidos por bairro e por órgão, ofícios enviados e respondidos. Toque em <b>Salvar em PDF</b> e, na janela que abrir, escolha <b>Salvar como PDF</b>. O relatório não mostra nome nem telefone de ninguém.</div>
+    <div class="filters no-print" style="max-width:420px"><div class="f"><label for="mensal-mes">Mês</label><select id="mensal-mes">${meses.map(k => `<option value="${k}" ${k === mes ? 'selected' : ''}>${esc(nomeMes(k))}</option>`).join('')}</select></div></div>
+    <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"><button class="btn primary" id="mensal-pdf">Salvar em PDF / imprimir</button></div>
+    <div class="rel mensal">
+      <div class="rel-head mensal-head"><span class="mensal-logo"><img class="lg-claro" src="/marca/fala-cascavel.svg" alt="Fala Cascavel"><img class="lg-escuro" src="/marca/fala-cascavel-branca.svg" alt=""></span><div><div class="eyebrow">${esc(NOME_GAB())}</div><h2 class="sec" style="margin:2px 0">Prestação de contas · ${esc(nomeM)}</h2>
+        <div class="m">Emitido em ${fmtStamp(new Date().toISOString())}</div></div></div>
+      <div class="kpis rel-kpis">
+        ${kpi('Pedidos recebidos', recebidas.length, recebidasAnt || dif ? (dif > 0 ? '+' : '') + dif + ' em relação a ' + MESES[(mo + 10) % 12].toLowerCase() : 'no mês')}
+        ${kpi('Pedidos atendidos', concluidas.length, 'concluídos no mês')}
+        ${kpi('Ofícios enviados', oficios.length, respondidos.length + ' respondido(s), ' + atendidos + ' atendido(s)')}
+        ${kpi('Satisfação', media, notas.length ? notas.length + ' avaliação(ões) de 1 a 5' : 'sem avaliações no mês')}
+      </div>
+      ${emendasPagas.length ? `<div class="m" style="margin-top:8px">Emendas pagas no mês: <b>${emendasPagas.length}</b>, total ${brl(emendasPagas.reduce((a, r) => a + (+(r.valor_pago || r.valor_indicado || r.valor_pedido) || 0), 0))}.</div>` : ''}
+      ${mes === hoje.slice(0, 7) && pend ? `<div class="m no-print" style="margin-top:8px"><b>${pend}</b> ofício(s) sem resposta há mais de ${DIAS_COBRAR} dias. <a href="#servicos" data-filtro-ir="servicos:semresp">Ver e cobrar</a></div>` : ''}
+      <div class="rel-grid">
+        ${bloco('Pedidos por bairro', contarPor(recebidas, r => r.bairro || 'Sem bairro'), recebidas.length, 'Nenhum pedido no mês.')}
+        ${bloco('Pedidos por órgão destinatário', contarPor(recebidas, r => r.area || 'Sem órgão definido'), recebidas.length, 'Nenhum pedido no mês.')}
+        ${bloco('Ofícios por órgão', contarPor(oficios, r => r.orgao || 'Sem órgão'), oficios.length, 'Nenhum ofício enviado no mês.')}
+        ${bloco('Como os pedidos chegaram', contarPor(recebidas, r => r.origem || 'Não informado'), recebidas.length, 'Nenhum pedido no mês.')}
+        ${bloco('Situação atual dos pedidos do mês', contarPor(recebidas, r => r.status || '—'), recebidas.length, 'Nenhum pedido no mês.')}
+        ${bloco('Atendidos por bairro', contarPor(concluidas, r => r.bairro || 'Sem bairro'), concluidas.length, 'Nenhum atendimento concluído no mês.')}
+      </div>
+      ${concluidas.length ? `<section class="panel" style="margin-top:14px"><h3>Pedidos atendidos no mês (${concluidas.length})</h3><div class="rtab-wrap"><table class="rtab det"><thead><tr><th>Concluído</th><th>Pedido</th><th>Bairro</th><th>Órgão</th></tr></thead><tbody>${concluidas.sort((a, b) => diaDaSituacao('demandas', a, ['ok']).localeCompare(diaDaSituacao('demandas', b, ['ok']))).map(r => `<tr data-open="demandas:${r.id}"><td>${fmtDataBR(diaDaSituacao('demandas', r, ['ok']))}</td><td>${esc(r.assunto)}</td><td>${esc(r.bairro || '')}</td><td>${esc(r.area || '')}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
     </div>`;
 }
 function fmtDataBR(s) { if (!s) return ''; const [y, mm, d] = s.split('-'); return d + '/' + mm + '/' + y; }
@@ -1685,18 +1821,18 @@ function gruposMapa(regs) {
   }
   return Object.values(por).sort((a, b) => b.total - a.total);
 }
-// Bairros de Cascavel (lista de referência para "onde o gabinete ainda não chegou"; ajuste se faltar algum).
-const BAIRROS_CASCAVEL = ['Alto Alegre', 'Brasília', 'Brasmadeira', 'Canadá', 'Cancelli', 'Cascavel Velho', 'Cataratas', 'Centro', 'Claudete', 'Coqueiral', 'Country', 'Esmeralda', 'Floresta', 'Florais do Paraná', 'Guarujá', 'Interlagos', 'Maria Luiza', 'Morumbi', 'Neva', 'Nova Cidade', 'Pacaembu', 'Parque São Paulo', 'Parque Verde', 'Periolo', 'Pioneiros Catarinenses', 'Recanto Tropical', 'Riviera', 'Santa Cruz', 'Santa Felicidade', 'Santo Onofre', 'São Cristóvão', 'Tropical', 'Universitário', 'XIV de Novembro'];
+// Bairros da cidade do cliente (lista de referência para "onde o gabinete ainda não chegou"; fica em clientes/<nome>/cliente.json).
+const BAIRROS_CIDADE = cli.BAIRROS;
 const normBairro = b => String(b || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^(bairro|jardim|jd\.?|vila|vl\.?|conjunto|residencial)\s+/, '').replace(/\s+/g, ' ').trim();
-/** Bairros da cidade do gabinete: com pedidos e nenhum atendido, e (em Cascavel) sem nenhum pedido. */
+/** Bairros da cidade do gabinete: com pedidos e nenhum atendido, e (na cidade do cliente, com a lista de bairros do cliente.json) sem nenhum pedido. */
 function bairrosSemAtendimento() {
-  const cid = normBairro(cfg.cidade_gabinete || 'Cascavel');
+  const cid = normBairro(cfg.cidade_gabinete || cli.CIDADE);
   const daCidade = r => !r.municipio || normBairro(r.municipio) === cid;
   const por = {};
   data.demandas.filter(daCidade).forEach(r => { if (!r.bairro) return; const k = normBairro(r.bairro); const g = por[k] || (por[k] = { bairro: r.bairro.trim(), total: 0, ok: 0 }); g.total++; if (kindOf('demandas', r.status) === 'ok') g.ok++; });
   data.servicos.filter(daCidade).forEach(r => { const b = r.bairro || ''; if (!b) return; const k = normBairro(b); const g = por[k] || (por[k] = { bairro: b.trim(), total: 0, ok: 0 }); g.total++; if (kindOf('servicos', r.status) === 'ok') g.ok++; });
   const semAtend = Object.values(por).filter(g => !g.ok).sort((a, b) => b.total - a.total);
-  const semPedido = cid === 'cascavel' ? BAIRROS_CASCAVEL.filter(b => !por[normBairro(b)]) : [];
+  const semPedido = cid === normBairro(cli.CIDADE) ? BAIRROS_CIDADE.filter(b => !por[normBairro(b)]) : [];
   return { semAtend, semPedido };
 }
 function bairrosHtml() {
@@ -1775,7 +1911,7 @@ async function desenharMapa() {
     const mod = state.mapa.mod, regs = regsMapa();
     const grupos = gruposMapa(regs);
     const semLocal = await mapaLib.desenhar(el, grupos, {
-      cache: geoCache, uf: UF_GAB() || 'PR', cidadePadrao: cfg.cidade_gabinete, esc,
+      cache: geoCache, uf: UF_GAB() || cli.UF, cidadePadrao: cfg.cidade_gabinete, esc,
       salvarCache: c => store.setConfig('geo', c),
       onProgresso: (i, n) => { const p = $('#mapa-prog'); if (!p) return; p.hidden = !n; p.textContent = n ? `Localizando bairros no mapa… ${i} de ${n} (só na primeira vez)` : ''; },
       onClique: g => { mapaLib.destruir(); state.qNext = g.bairro; go(mod); },
@@ -1864,34 +2000,62 @@ const dddOk = d => /^[1-9][1-9]/.test(d);
 const celularOk = v => { const d = digitosTel(v); return d.length === 11 && dddOk(d) && d[2] === '9'; };
 const telefoneOk = v => { const d = digitosTel(v); return celularOk(d) || (d.length === 10 && dddOk(d) && /[2-5]/.test(d[2])); };
 
+// Tipos do formulário do cidadão. "cidade" grava como Pedido, com a cidade escrita pela pessoa.
+const TIPOS_FP = {
+  pedido: { ico: '🏘️', nome: 'Pedido', cat: 'Pedido', h1: 'Fale com o gabinete', sub: 'Conte o que você precisa: um buraco na rua, iluminação, saúde, um pedido para o seu bairro. A equipe responde pelo WhatsApp.', ass: 'Qual é o pedido?', ph: 'Ex.: Troca de lâmpada na Rua das Flores', ok: 'Pedido recebido!' },
+  emenda: { ico: '💰', nome: 'Emenda', cat: 'Emenda', h1: 'Pedir uma emenda', sub: 'Emenda é um recurso que o vereador indica no orçamento para uma obra, compra ou projeto. Escolas, associações, entidades e comunidades podem pedir.', ass: 'O que a emenda vai fazer ou comprar?', ph: 'Ex.: Reforma do salão da associação de moradores', ok: 'Pedido de emenda recebido!' },
+  denuncia: { ico: '📢', nome: 'Denúncia', cat: 'Denúncia', h1: 'Fazer uma denúncia', sub: 'Viu obra abandonada, desperdício, descaso ou algo errado no serviço público? Conte aqui. Você pode denunciar sem se identificar.', ass: 'O que você quer denunciar?', ph: 'Ex.: Obra parada há meses na Rua…', ok: 'Denúncia recebida!' },
+  cidade: { ico: '🗺️', nome: 'Outra cidade', cat: 'Pedido', h1: 'Pedido de outra cidade', sub: 'Mora em outra cidade da região? Conte o que você precisa. O gabinete encaminha para quem pode resolver.', ass: 'Qual é o pedido?', ph: 'Ex.: Asfalto na estrada da comunidade', ok: 'Pedido recebido!' },
+};
+const CIDADES_REGIAO = ['Anahy', 'Assis Chateaubriand', 'Boa Vista da Aparecida', 'Braganey', 'Cafelândia', 'Campo Bonito', 'Capitão Leônidas Marques', 'Catanduvas', 'Céu Azul', 'Corbélia', 'Diamante do Sul', 'Foz do Iguaçu', 'Guaíra', 'Guaraniaçu', 'Ibema', 'Iguatu', 'Lindoeste', 'Marechal Cândido Rondon', 'Matelândia', 'Medianeira', 'Nova Aurora', 'Palotina', 'Quedas do Iguaçu', 'Santa Helena', 'Santa Lúcia', 'Santa Tereza do Oeste', 'São Miguel do Iguaçu', 'Toledo', 'Três Barras do Paraná'];
+const tipoFpUrl = () => { const v = String(new URLSearchParams(location.search).get('solicitar') || '').toLowerCase().normalize('NFD').replace(/[^a-z]/g, ''); return v.startsWith('emenda') ? 'emenda' : v.startsWith('denuncia') ? 'denuncia' : v.includes('cidade') ? 'cidade' : 'pedido'; };
 function renderFormPublico(msg = '', ok = false, vals = {}) {
-  document.title = 'Fala Cascavel · Fale com o gabinete';
+  const tipo = TIPOS_FP[vals.tipo] ? vals.tipo : tipoFpUrl(), T = TIPOS_FP[tipo];
+  const anon = tipo === 'denuncia' && !!vals.anonimo;
+  document.title = cli.MARCA + ' · ' + T.h1;
   if (ok) {
+    const semTel = !vals.telefone;
     document.body.innerHTML = `<div class="login portal">${topoPortal('consulta')}<div class="login-card pub">${marcaPub()}
-      ${tituloPortal('Pedido recebido!', 'Obrigado. A equipe do gabinete do ' + esc(DEP()) + ' vai analisar e entrar em contato pelo telefone informado.')}${vals.protocolo ? `<div class="prot-box"><span class="m">Seu número de protocolo</span><b class="num">${esc(vals.protocolo)}</b><span class="m">Anote ou tire um print. Com ele e o seu celular você acompanha o pedido.</span><a class="btn primary" href="${esc(linkConsulta(vals.protocolo))}">Acompanhar meu pedido</a></div>` : ''}${vals.avisoFotos ? `<p class="m">${esc(vals.avisoFotos)}</p>` : ''}
-      <button class="btn" id="fp-outro" style="justify-content:center">Fazer outro pedido</button></div></div>`;
-    $('#fp-outro').addEventListener('click', () => renderFormPublico());
+      ${tituloPortal(T.ok, semTel ? 'Obrigado. A equipe do gabinete do ' + esc(DEP()) + ' vai analisar o que você contou.' : 'Obrigado. A equipe do gabinete do ' + esc(DEP()) + ' vai analisar e entrar em contato pelo telefone informado.')}${vals.protocolo ? `<div class="prot-box"><span class="m">Seu número de protocolo</span><b class="num">${esc(vals.protocolo)}</b>${semTel ? '<span class="m">Como você não deixou telefone, o gabinete não tem como avisar você nem mostrar o andamento pelo site.</span>' : `<span class="m">Anote ou tire um print. Com ele e o seu celular você acompanha o pedido.</span><a class="btn primary" href="${esc(linkConsulta(vals.protocolo))}">Acompanhar meu pedido</a>`}</div>` : ''}${vals.avisoFotos ? `<p class="m">${esc(vals.avisoFotos)}</p>` : ''}
+      <button class="btn" id="fp-outro" style="justify-content:center">Enviar outro</button></div></div>`;
+    $('#fp-outro').addEventListener('click', () => renderFormPublico('', false, { tipo }));
     return;
   }
-  const v = k => esc(vals[k] ?? (k === 'municipio' ? cfg.cidade_gabinete : '') ?? '');
+  const v = k => esc(vals[k] ?? (k === 'municipio' && tipo !== 'cidade' ? cfg.cidade_gabinete : '') ?? '');
+  const escolha = `<div class="fp-tipos" role="radiogroup" aria-label="O que você quer enviar?">${Object.entries(TIPOS_FP).map(([k, x]) => `<button type="button" role="radio" class="fp-tipo" data-fp-tipo="${k}" aria-checked="${k === tipo}"><span aria-hidden="true">${x.ico}</span>${esc(x.nome)}</button>`).join('')}</div>`;
+  const cidade = `<div class="f"><label for="fp-mun">${tipo === 'cidade' ? 'Qual cidade? *' : 'Cidade'}</label><input id="fp-mun" maxlength="80" list="fp-cidades" autocomplete="address-level2" value="${v('municipio')}"><datalist id="fp-cidades">${[cfg.cidade_gabinete].concat(CIDADES_REGIAO).filter(Boolean).map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>`;
   document.body.innerHTML = `<div class="login portal">${topoPortal('consulta')}<form class="login-card pub" id="fpub" novalidate>
     ${marcaPub()}
-    ${tituloPortal('Fale com o gabinete', 'Conte o que você precisa: um buraco na rua, iluminação, saúde, um pedido para o seu bairro. A equipe responde pelo WhatsApp.')}
-    <div class="f"><label for="fp-nome">Seu nome *</label><input id="fp-nome" autocomplete="name" maxlength="120" value="${v('nome')}"></div>
-    <div class="f"><label for="fp-tel">WhatsApp / telefone *</label><input id="fp-tel" type="tel" inputmode="numeric" autocomplete="tel" maxlength="20" placeholder="(45) 99999-9999" value="${esc(mascaraTel(vals.telefone))}"></div>
-    <div class="f"><label for="fp-mun">Cidade</label><input id="fp-mun" maxlength="80" value="${v('municipio')}"></div>
-    <div class="f"><label for="fp-bairro">Bairro</label><input id="fp-bairro" maxlength="80" value="${v('bairro')}"></div>
-    <div class="f"><label for="fp-ass">Qual é o pedido? *</label><input id="fp-ass" maxlength="200" placeholder="Ex.: Troca de lâmpada na Rua das Flores" value="${v('assunto')}"></div>
-    <div class="f"><label for="fp-desc">Detalhes (endereço, ponto de referência…)</label><textarea id="fp-desc" maxlength="3000">${v('descricao')}</textarea></div>
-    <div class="f"><label>Fotos do local <span class="m" style="font-weight:400">(opcional, até 5)</span></label>
+    ${tituloPortal(T.h1, T.sub)}
+    ${escolha}
+    ${tipo === 'denuncia' ? `<label class="fp-anon"><input type="checkbox" id="fp-anon" ${anon ? 'checked' : ''}> <span><b>Quero denunciar sem me identificar</b><br><span class="m">Não precisa de nome. O telefone é opcional e fica só com o gabinete.</span></span></label>` : ''}
+    ${anon ? '' : `<div class="f"><label for="fp-nome">Seu nome *</label><input id="fp-nome" autocomplete="name" maxlength="120" value="${v('nome')}"></div>`}
+    <div class="f"><label for="fp-tel">${anon ? 'WhatsApp (opcional, fica em sigilo)' : 'WhatsApp / telefone *'}</label><input id="fp-tel" type="tel" inputmode="numeric" autocomplete="tel" maxlength="20" placeholder="(${cli.DDD}) 99999-9999" value="${esc(mascaraTel(vals.telefone))}"></div>
+    ${tipo === 'emenda' ? `<div class="f"><label for="fp-ent">Entidade ou comunidade que vai receber *</label><input id="fp-ent" maxlength="150" placeholder="Ex.: Associação de Moradores do Bairro…" value="${v('entidade')}"></div>` : ''}
+    ${cidade}
+    <div class="f"><label for="fp-bairro">Bairro${tipo === 'cidade' ? ' / comunidade' : ''}</label><input id="fp-bairro" maxlength="80" value="${v('bairro')}"></div>
+    <div class="f"><label for="fp-ass">${T.ass} *</label><input id="fp-ass" maxlength="200" placeholder="${esc(T.ph)}" value="${v('assunto')}"></div>
+    ${tipo === 'emenda' ? `<div class="f"><label for="fp-link">Link da emenda ou do documento <span class="m" style="font-weight:400">(opcional)</span></label><input id="fp-link" type="url" inputmode="url" maxlength="500" placeholder="Cole aqui o link (site, Google Drive, PDF…)" value="${v('link')}"></div>` : ''}
+    ${tipo === 'emenda' ? `<div class="f"><label for="fp-valor">Valor aproximado <span class="m" style="font-weight:400">(opcional)</span></label><input id="fp-valor" maxlength="40" inputmode="decimal" placeholder="Ex.: R$ 30.000" value="${v('valor')}"></div>` : ''}
+    <div class="f"><label for="fp-desc">${tipo === 'denuncia' ? 'Conte com detalhes (onde, quando, quem)' : tipo === 'emenda' ? 'Para que serve e quantas pessoas vai ajudar' : 'Detalhes (endereço, ponto de referência…)'}</label><textarea id="fp-desc" maxlength="2800">${v('descricao')}</textarea></div>
+    <div class="f"><label>${tipo === 'denuncia' ? 'Fotos ou provas' : 'Fotos do local'} <span class="m" style="font-weight:400">(opcional, até 5)</span></label>
       <div class="fp-fotos">${fotosPub.map((x, i) => `<div class="fp-foto"><img src="${x.url}" alt="Foto ${i + 1}"><button type="button" data-fp-tirar="${i}" aria-label="Tirar foto ${i + 1}">✕</button></div>`).join('')}
       ${fotosPub.length < 5 ? `<label class="btn fp-add">📷 ${fotosPub.length ? 'Mais fotos' : 'Tirar foto ou escolher da galeria'}<input id="fp-foto" type="file" accept="image/*" multiple hidden></label>` : ''}</div></div>
     <div><button class="btn" type="button" id="fp-gps">📍 ${vals.lat != null ? 'Localização marcada ✓' : 'Estou no local: enviar minha localização'}</button></div>
     <div class="hp" aria-hidden="true"><label for="fp-site">Não preencha</label><input id="fp-site" tabindex="-1" autocomplete="off"></div>
     ${msg ? `<div class="err">${esc(msg)}</div>` : ''}
-    <button class="btn primary" type="submit" style="justify-content:center">Enviar pedido</button>
-    <div class="m" style="font-size:11.5px">Seus dados são usados só para o gabinete responder ao seu pedido.</div></form></div>`;
-  const lerCampos = () => ({ nome: $('#fp-nome').value.trim(), telefone: $('#fp-tel').value.trim(), municipio: $('#fp-mun').value.trim(), bairro: $('#fp-bairro').value.trim(), assunto: $('#fp-ass').value.trim(), descricao: $('#fp-desc').value.trim(), lat: vals.lat, lng: vals.lng });
+    <button class="btn primary" type="submit" style="justify-content:center">Enviar ${tipo === 'denuncia' ? 'denúncia' : 'pedido'}</button>
+    <div class="m" style="font-size:11.5px">${anon ? 'Sua denúncia chega ao gabinete sem o seu nome.' : 'Seus dados são usados só para o gabinete responder ao seu pedido.'}</div></form></div>`;
+  const val = id => ($(id) ? $(id).value.trim() : '');
+  const lerCampos = () => ({ tipo, anonimo: anon, nome: val('#fp-nome'), telefone: val('#fp-tel'), municipio: val('#fp-mun'), bairro: val('#fp-bairro'), assunto: val('#fp-ass'), descricao: val('#fp-desc'), entidade: val('#fp-ent'), valor: val('#fp-valor'), link: val('#fp-link'), lat: vals.lat, lng: vals.lng });
+  document.querySelectorAll('[data-fp-tipo]').forEach(b => b.addEventListener('click', () => {
+    const c = lerCampos(), novo = b.dataset.fpTipo;
+    // ao trocar para "outra cidade" a cidade do gabinete sai; ao voltar, volta
+    if (novo === 'cidade' && c.municipio === cfg.cidade_gabinete) c.municipio = '';
+    if (novo !== 'cidade' && tipo === 'cidade' && !c.municipio) delete c.municipio;
+    renderFormPublico('', false, { ...c, tipo: novo });
+  }));
+  const ca = $('#fp-anon'); if (ca) ca.addEventListener('change', () => renderFormPublico('', false, { ...lerCampos(), anonimo: ca.checked }));
   const fi = $('#fp-foto');
   if (fi) fi.addEventListener('change', async () => {
     const arqs = [...fi.files].slice(0, 5 - fotosPub.length); const campos = lerCampos(); let falhou = 0;
@@ -1908,11 +2072,16 @@ function renderFormPublico(msg = '', ok = false, vals = {}) {
   });
   $('#fpub').addEventListener('submit', async e => {
     e.preventDefault();
-    const c = { lat: vals.lat, lng: vals.lng, nome: $('#fp-nome').value.trim(), telefone: $('#fp-tel').value.trim(), municipio: $('#fp-mun').value.trim(), bairro: $('#fp-bairro').value.trim(), assunto: $('#fp-ass').value.trim(), descricao: $('#fp-desc').value.trim() };
-    if ($('#fp-site').value) return renderFormPublico('', true);
-    if (!c.nome || !c.assunto) return renderFormPublico('Preencha seu nome e o pedido.', false, c);
-    if (!celularOk(c.telefone)) return renderFormPublico('Digite um número de celular válido, com DDD: (45) 99999-9999.', false, c);
-    c.telefone = mascaraTel(c.telefone);
+    const c = lerCampos();
+    if ($('#fp-site').value) return renderFormPublico('', true, { tipo });
+    if (!anon && !c.nome) return renderFormPublico('Preencha seu nome.', false, c);
+    if (tipo === 'emenda' && !c.entidade) return renderFormPublico('Diga qual entidade ou comunidade vai receber a emenda.', false, c);
+    if (tipo === 'cidade' && !c.municipio) return renderFormPublico('Escreva o nome da sua cidade.', false, c);
+    if (c.link && !/^https?:\/\/\S+\.\S+/i.test(c.link)) { if (/^(www\.)?\S+\.\S+$/i.test(c.link)) c.link = 'https://' + c.link; else return renderFormPublico('O link precisa começar com http:// ou https://. Copie o endereço inteiro e cole de novo.', false, c); }
+    if (!c.assunto) return renderFormPublico('Escreva ' + (tipo === 'denuncia' ? 'o que você quer denunciar.' : 'o seu pedido.'), false, c);
+    if ((!anon || c.telefone) && !celularOk(c.telefone)) return renderFormPublico(`Digite um número de celular válido, com DDD: (${cli.DDD}) 99999-9999.`, false, c);
+    c.telefone = c.telefone ? mascaraTel(c.telefone) : '';
+    const descricao = [tipo === 'emenda' && 'Entidade / comunidade: ' + c.entidade, tipo === 'emenda' && c.valor && 'Valor aproximado: ' + c.valor, tipo === 'emenda' && c.link && 'Link enviado: ' + c.link, tipo === 'cidade' && 'Pedido de outra cidade: ' + c.municipio].filter(Boolean).join('\n') + (c.descricao ? (tipo === 'emenda' || tipo === 'cidade' ? '\n\n' : '') + c.descricao : '');
     const b = e.target.querySelector('[type=submit]'); b.disabled = true; b.textContent = 'Enviando…';
     try {
       // primeiro as fotos, depois o pedido já com elas
@@ -1923,13 +2092,13 @@ function renderFormPublico(msg = '', ok = false, vals = {}) {
         const path = `${pasta}/${i + 1}.jpg`;
         try { await store.enviarFotoPublica(path, fotosPub[i].blob); fotos.push(path); } catch { falhas++; }
       }
-      b.textContent = 'Enviando pedido…';
-      const r = await store.novaDemandaPublica({ ...c, fotos });
+      b.textContent = 'Enviando…';
+      const r = await store.novaDemandaPublica({ ...c, nome: anon ? 'Anônimo' : c.nome, descricao, categoria: T.cat, anonimo: anon, fotos });
       const avisoFotos = fotosPub.length && (falhas === fotosPub.length || r?.semFotos) ? 'Não foi possível enviar as fotos. Se quiser, mande pelo WhatsApp do gabinete.' : falhas ? `${falhas} foto(s) não foram enviadas.` : '';
       fotosPub.forEach(x => globalThis.URL.revokeObjectURL(x.url)); fotosPub = [];
-      renderFormPublico('', true, { avisoFotos, protocolo: r?.protocolo, telefone: c.telefone });
+      renderFormPublico('', true, { tipo, avisoFotos, protocolo: r?.protocolo, telefone: c.telefone });
     }
-    catch (err) { renderFormPublico(errMsg(err), false, c); }
+    catch (err) { b.disabled = false; renderFormPublico(errMsg(err), false, c); }
   });
 }
 
@@ -2266,7 +2435,7 @@ function renderAgendas() {
       <ol class="ag-passos">
         <li>Entre com o <b>Gmail do gabinete</b> (ou o seu) e clique no botão <b>Adicionar no Google Agenda</b> acima.</li>
         <li>O Google pergunta <i>"Adicionar agenda?"</i>: clique em <b>Adicionar</b>.</li>
-        <li>Pronto. A "Agenda do gabinete (Fala Cascavel)" aparece no Google Agenda e no celular. O Google atualiza sozinho, de algumas em algumas horas.</li>
+        <li>Pronto. A "Agenda do gabinete (${esc(cli.MARCA)})" aparece no Google Agenda e no celular. O Google atualiza sozinho, de algumas em algumas horas.</li>
       </ol>
       <div class="f"><label for="ag-link">Link da agenda (para outros aplicativos)</label><input id="ag-link" value="${esc(L.url)}" readonly></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn mini" type="button" data-ag-copiar>Copiar link</button>${state.admin ? '<button class="btn mini ghost" type="button" data-ag-trocar>Trocar link</button>' : ''}</div>
@@ -2400,7 +2569,7 @@ function avisosClique(e) {
   const b = e.target.closest('[data-avisos]'); if (!b) return false;
   const acao = b.dataset.avisos;
   if (acao === 'ligar') {
-    if (state.avisos === 'instalar') { avisoLongo('No iPhone: abra o sistema no Safari, toque em Compartilhar (□↑) → "Adicionar à Tela de Início". Depois abra pelo ícone Fala Cascavel e toque de novo em 🔔 Avisar no celular.'); return true; }
+    if (state.avisos === 'instalar') { avisoLongo('No iPhone: abra o sistema no Safari, toque em Compartilhar (□↑) → "Adicionar à Tela de Início". Depois abra pelo ícone ' + cli.MARCA + ' e toque de novo em 🔔 Avisar no celular.'); return true; }
     if (state.avisos === 'bloqueado') { avisoLongo('Os avisos estão bloqueados para este site. Libere as notificações nas configurações do celular (ou no cadeado ao lado do endereço) e toque de novo.'); return true; }
     state.avisos = 'ocupado'; render();
     pushAv.ligar().then(() => { state.avisos = 'ligado'; avisoLongo('Pronto! Deve tocar agora um aviso de teste. A partir de agora o aparelho avisa 30 minutos antes de cada compromisso.'); })
@@ -2497,7 +2666,7 @@ function renderDisparo() {
 
 /* ---------- consulta do protocolo (página aberta ao cidadão) ---------- */
 function renderConsulta(prot = '', msgErro = '', tel = '', res = null) {
-  document.title = 'Fala Cascavel · Acompanhe seu pedido';
+  document.title = cli.MARCA + ' · Acompanhe seu pedido';
   const sit = res ? (kindOf('demandas', res.status) || 'novo') : '';
   const frase = { novo: 'Recebemos o seu pedido e ele vai ser analisado pela equipe.', and: 'O gabinete está trabalhando no seu pedido.', ok: 'Seu pedido foi concluído!', neg: 'Este pedido foi arquivado. Fale com o gabinete se precisar.' }[sit] || '';
   document.body.innerHTML = `<div class="login portal">${topoPortal('pedido')}<div class="login-card pub">
@@ -2516,7 +2685,7 @@ function renderConsulta(prot = '', msgErro = '', tel = '', res = null) {
     : `<p class="pt-sub">Digite o número do protocolo que você recebeu e o celular informado no pedido.</p>
       <form id="fcons" style="display:flex;flex-direction:column;gap:12px" novalidate>
         <div class="f"><label for="cs-prot">Número do protocolo</label><input id="cs-prot" autocomplete="off" placeholder="Ex.: 2026-000123" maxlength="20" value="${esc(prot)}" style="text-transform:uppercase"></div>
-        <div class="f"><label for="cs-tel">Seu celular</label><input id="cs-tel" type="tel" inputmode="numeric" autocomplete="tel" maxlength="20" placeholder="(45) 99999-9999" value="${esc(mascaraTel(tel))}"></div>
+        <div class="f"><label for="cs-tel">Seu celular</label><input id="cs-tel" type="tel" inputmode="numeric" autocomplete="tel" maxlength="20" placeholder="(${cli.DDD}) 99999-9999" value="${esc(mascaraTel(tel))}"></div>
         ${msgErro ? `<div class="err">${esc(msgErro)}</div>` : ''}
         <button class="btn primary" type="submit" style="justify-content:center">Consultar</button>
       </form>`}
@@ -2535,7 +2704,7 @@ function renderConsulta(prot = '', msgErro = '', tel = '', res = null) {
 
 /* ---------- pesquisa de satisfação (página aberta ao cidadão) ---------- */
 async function renderAvaliacao(token) {
-  document.title = 'Fala Cascavel · Avaliação';
+  document.title = cli.MARCA + ' · Avaliação';
   const caixa = h => { document.body.innerHTML = `<div class="login portal">${topoPortal()}<div class="login-card pub av">${h}</div></div>`; };
   caixa('<div class="m" style="text-align:center">Carregando…</div>');
   let info;
@@ -2571,7 +2740,7 @@ async function renderPrestacao() {
   try { d = await store.prestacaoPublica(); }
   catch (e) { document.body.innerHTML = `<div class="pub-page portal">${topoPortal()}<div class="empty" style="margin:40px auto;max-width:480px"><b>Página indisponível no momento</b>${esc(errMsg(e))}</div></div>`; return; }
   const g = d.gabinete || {}; if (g.gabinete) cfg.gabinete = g.gabinete; if (g.deputado_nome) cfg.deputado_nome = g.deputado_nome; if (g.deputado_cargo) cfg.deputado_cargo = g.deputado_cargo;
-  document.title = 'Fala Cascavel · Prestação de contas';
+  document.title = cli.MARCA + ' · Prestação de contas';
   const pub = { f: { area: '', bairro: '' } };
   const desenha = () => {
     const f = pub.f;
@@ -2611,6 +2780,7 @@ async function renderPrestacao() {
 document.addEventListener('click', e => {
   const bt = e.target.closest('#btn-tema');
   if (bt) { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; try { localStorage.setItem('fc-tema', t); } catch { /* ok */ } bt.textContent = t === 'light' ? '🌙' : '☀️'; return; }
+  const avz = e.target.closest('[data-avisar]'); if (avz) { const [m, id] = avz.dataset.avisar.split(':'); setTimeout(() => marcarAvisado(m, id), 300); }
   if (e.target.closest('[data-stop]')) { e.stopPropagation(); return; }
   const g = e.target.closest('[data-go]'); if (g) { e.preventDefault(); go(g.dataset.go); return; }
   const o = e.target.closest('[data-open]'); if (o) { const [m, id] = o.dataset.open.split(':'); openDrawer(m, id); return; }
@@ -2639,6 +2809,7 @@ document.addEventListener('click', e => {
   const cd = e.target.closest('[data-cal-dia]'); if (cd) { openDrawer('agenda', null, { data: cd.dataset.calDia }); return; }
   const cn = e.target.closest('[data-cal-nav]'); if (cn) { const [y, mo] = (state.cal || todayStr().slice(0, 7)).split('-').map(Number); const n = +cn.dataset.calNav; state.cal = n === 0 ? '' : ymd(new Date(y, mo - 1 + n, 1)).slice(0, 7); render(); return; }
   const cpv = e.target.closest('#overlay [data-comprovante]'); if (cpv) { baixarComprovante(cpv.dataset.comprovante, cpv); return; }
+  const cpc = e.target.closest('[data-copiar-cfg]'); if (cpc) { copiarTexto(cpc.dataset.copiarCfg, 'Link copiado'); return; }
   const cpy = e.target.closest('#overlay [data-copiar]'); if (cpy) { copiarTexto(cpy.dataset.copiar, cpy.dataset.copiarMsg || 'Copiado'); return; }
   const rdel = e.target.closest('[data-rota-del]'); if (rdel) { state.rota.splice(+rdel.dataset.rotaDel, 1); atualizarRota(); return; }
   if (e.target.closest('[data-rota-ordenar]')) { state.rota = ordenarRota(state.rota); atualizarRota(); toast('Paradas em ordem pelo caminho mais curto'); return; }
@@ -2650,6 +2821,14 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-disp-enviar]')) { setTimeout(() => avancarDisparo(true), 300); return; }
   if (e.target.closest('[data-disp-reiniciar]')) { state.disp.i = 0; state.disp.feitos = []; render(); return; }
   if (e.target.closest('#msgs-padrao')) { if (!confirm('Voltar todas as mensagens ao texto original?')) return; store.setConfig('mensagens', {}).then(() => { msgs = {}; render(); toast('Mensagens originais de volta'); }).catch(err => toast(errMsg(err))); return; }
+  if (e.target.closest('[data-dem-emenda]')) {
+    const r = data.demandas.find(x => x.id === drawer.id); if (!r) return;
+    const ent = (/^Entidade \/ comunidade: (.+)$/m.exec(r.descricao || '') || [])[1], valor = (/^Valor aproximado: (.+)$/m.exec(r.descricao || '') || [])[1];
+    const num = valor ? +String(valor).replace(/[^\d,]/g, '').replace(',', '.') || '' : '';
+    closeDrawer(); go('emendas');
+    openDrawer('emendas', null, { objeto: String(r.assunto || '').replace(/^\[Emenda\]\s*/, ''), beneficiario: ent || r.solicitante, municipio: r.municipio, quem_pediu: r.solicitante, valor_pedido: num, exercicio: new Date().getFullYear(), obs: [r.protocolo && 'Veio da demanda protocolo ' + r.protocolo, r.descricao].filter(Boolean).join('\n\n') });
+    return;
+  }
   if (e.target.closest('[data-recep-demanda]')) { const r = data.recepcao.find(x => x.id === drawer.id); const p = data.pessoas.find(x => normNome(x.nome) === normNome(r.nome)); closeDrawer(); if (r.status === 'Aguardando' || r.status === 'Em atendimento') store.saveRow('recepcao', r.id, { status: 'Atendido', historico: (r.historico || []).concat({ em: new Date().toISOString(), txt: 'Virou demanda', por: myName() }) }).then(row => upsertLocal('recepcao', row)).catch(() => {}); go('demandas'); openDrawer('demandas', null, { solicitante: r.nome, telefone: r.telefone || p?.telefone, bairro: r.bairro || p?.bairro, municipio: p?.municipio, assunto: r.motivo, origem: 'Presencial' }); return; }
   const cb = e.target.closest('[data-cid]'); if (cb) { closeDrawer(); abrirCidadao(cb.dataset.cid, cb.dataset.cidTel); return; }
   if (e.target.closest('[data-cid-nova]')) { const c = state.cid; const p = data.pessoas.find(x => normNome(x.nome) === normNome(c.nome)); go('demandas'); openDrawer('demandas', null, { solicitante: c.nome, telefone: c.tel || p?.telefone, municipio: p?.municipio, bairro: p?.bairro }); return; }
@@ -2671,7 +2850,10 @@ document.addEventListener('click', e => {
   const apd = e.target.closest('[data-anx-pend-del]'); if (apd) { drawer.pendentes.splice(+apd.dataset.anxPendDel, 1); renderPendentes(); return; }
   const ad = e.target.closest('[data-anx-del]'); if (ad) { if (ad.dataset.ok) removerAnexo(drawer.mod, drawer.id, +ad.dataset.anxDel).catch(err => toast(errMsg(err))); else { ad.dataset.ok = '1'; ad.textContent = 'Confirmar'; ad.classList.add('danger'); } return; }
   if (e.target.closest('#rel-print')) { window.print(); return; }
+  if (e.target.closest('#mensal-pdf')) { const t = document.title; document.title = 'Prestacao de contas ' + nomeMes(state.mensal || todayStr().slice(0, 7)); window.print(); setTimeout(() => { document.title = t; }, 1000); return; }
+  const fi = e.target.closest('[data-filtro-ir]'); if (fi) { e.preventDefault(); const [m, f] = fi.dataset.filtroIr.split(':'); state.filter = f; state.filterNext = f; state.q = ''; go(m); return; }
   const bk = e.target.closest('[data-backup]'); if (bk) { baixarBackup(bk); return; }
+  if (e.target.closest('[data-instalar-fechar]')) { try { localStorage.setItem('fc-instalar-fechado', '1'); } catch { /* ok */ } e.target.closest('.instalar')?.remove(); return; }
   if (e.target.closest('#btn-instalar')) { if (pedidoInstalar) { pedidoInstalar.prompt(); pedidoInstalar.userChoice.finally(() => { pedidoInstalar = null; render(); }); } return; }
   const rr = e.target.closest('[data-rel-rapido]'); if (rr) { const t = todayStr(), k = rr.dataset.relRapido; state.rel.de = k === 'mes' ? t.slice(0, 8) + '01' : k === 'ano' ? t.slice(0, 5) + '01-01' : ''; state.rel.ate = k === 'tudo' ? '' : t; render(); return; }
   if (e.target.closest('#imp-go')) { importarAgora(); return; }
@@ -2707,6 +2889,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', async e => {
   if (e.target.id === 'md-quem') { state.meuDiaDe = e.target.value; render(); window.scrollTo(0, 0); return; }
   if (e.target.id === 'adm-quem') { carregarHistorico(); return; }
+  if (e.target.id === 'mensal-mes') { state.mensal = e.target.value; render(); return; }
   if (e.target.id === 'mapa-per' || e.target.id === 'mapa-org') { state.mapa[e.target.id === 'mapa-per' ? 'per' : 'org'] = e.target.value; render(); return; }
   if (e.target.id === 'gf-de' || e.target.id === 'gf-ate') { state.graf[e.target.id === 'gf-de' ? 'de' : 'ate'] = e.target.value; render(); return; }
   const el = e.target;
@@ -2797,7 +2980,7 @@ async function startApp() {
   try { state.backup = await store.getConfig('backup'); } catch { /* ok */ }
   try { msgs = (await store.getConfig('mensagens')) || {}; } catch { msgs = {}; }
   try { const c = await store.getConfig('gabinete'); if (c) Object.entries(c).forEach(([k, v]) => { if (v) cfg[k] = v; }); } catch { /* usa os padrões */ }
-  document.title = 'Fala Cascavel · ' + NOME_GAB();
+  document.title = cli.MARCA + ' · ' + NOME_GAB();
   if (store.configured && !state.profiles.some(p => p.id === state.session.user.id)) return renderAskName();
   readHash();
   if (!location.hash) history.replaceState(null, '', location.pathname + '#painel');
@@ -2826,4 +3009,5 @@ store.onAuth((ev) => {
 });
 startApp();
 if ('serviceWorker' in navigator && location.protocol === 'https:') window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
-window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); pedidoInstalar = e; const b = $('#btn-instalar'); if (b) b.hidden = false; });
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); pedidoInstalar = e; const b = $('#btn-instalar'); if (b) b.hidden = false; else if (state.view === 'painel' && $('#main') && !drawer.open) render(); });
+window.addEventListener('appinstalled', () => { pedidoInstalar = null; toast('Pronto! O Fala Cascavel está na tela inicial.'); if ($('#main') && !drawer.open) render(); });
